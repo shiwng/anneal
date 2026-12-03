@@ -274,7 +274,7 @@ pub(crate) fn default_olean_cache_dir() -> Option<PathBuf> {
 }
 
 type PrebuiltEntryMap = BTreeMap<(CacheKind, String), PrebuiltManifestEntry>;
-type LoadedCacheParts = Vec<(String, Vec<u8>, String)>;
+pub(crate) type LoadedCacheParts = Vec<(String, Vec<u8>, String)>;
 
 /// Materialized `.olean*` artifacts promoted from cache into a staging tree.
 #[derive(Debug)]
@@ -1005,6 +1005,7 @@ impl OleanCache {
 
     /// Look up `input` and materialize validated parts into `dest_dir` with
     /// `0o444` permissions (`dest_leaf.<suffix>`).
+    #[cfg(test)]
     pub(crate) fn lookup_and_materialize(
         &mut self,
         input: &OleanCacheKeyInput,
@@ -1282,7 +1283,7 @@ fn load_validated_parts(
     Ok(loaded)
 }
 
-fn materialize_loaded_parts(
+pub(crate) fn materialize_loaded_parts(
     parts: &[(String, Vec<u8>, String)],
     dest_dir: &Path,
     dest_leaf: &str,

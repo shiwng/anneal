@@ -35,10 +35,10 @@ use crate::ndjson_comparator::{
     STANDARD_PERMITTED_AXIOMS, build_nanoda_config_json,
 };
 use crate::olean_cache::{
-    CacheImportBinding, CacheKind, OleanCache, OleanCacheKeyInput, build_import_bindings,
-    canonical_compile_flags_with_skip_kernel_tc, canonical_inspector_flags,
-    compute_direct_transitive_sha256, is_cacheable_bundled_module,
-    is_cacheable_target_shard_module,
+    CacheImportBinding, CacheKind, LoadedCacheParts, OleanCache, OleanCacheKeyInput,
+    build_import_bindings, canonical_compile_flags_with_skip_kernel_tc,
+    canonical_inspector_flags, compute_direct_transitive_sha256, is_cacheable_bundled_module,
+    is_cacheable_target_shard_module, materialize_loaded_parts,
 };
 use crate::trusted_bundle::TRUSTED_BOUNDARY_SUBMODULES;
 use crate::sandbox::{
@@ -685,12 +685,12 @@ fn collect_compiled_artifacts(module: &str, output: &Path) -> Result<ModuleArtif
 }
 
 enum ModuleCachePrep {
-    Cached(Vec<(String, PathBuf, String)>),
+    Cached(LoadedCacheParts),
     CompileNeeded(Option<OleanCacheKeyInput>),
 }
 
 enum PreparedModuleCompile<W> {
-    Cached(Vec<(String, PathBuf, String)>),
+    Cached(LoadedCacheParts),
     Compile {
         work: W,
         cache_key: Option<OleanCacheKeyInput>,
@@ -698,7 +698,7 @@ enum PreparedModuleCompile<W> {
 }
 
 enum ExecutedModuleCompile<D> {
-    Cached(Vec<(String, PathBuf, String)>),
+    Cached(LoadedCacheParts),
     Compiled {
         done: D,
         cache_key: Option<OleanCacheKeyInput>,
@@ -775,7 +775,6 @@ fn prepare_module_cache(
     edge_list: &[ImportEdge],
     mod_is_module: bool,
     src_path: &Path,
-    lib_dir: &Path,
     warn_as_err: bool,
     disable_auto_implicit: bool,
     skip_kernel_tc: bool,
@@ -808,12 +807,39 @@ fn prepare_module_cache(
             transitive_memo,
         )?,
     };
-    if let Some(hit) =
-        olean_cache.lookup_and_materialize(&key_input, lib_dir, &module.replace('.', "/"))?
-    {
-        return Ok(ModuleCachePrep::Cached(hit.materialized_parts));
+    if let Some(parts) = olean_cache.lookup_bytes(&key_input)? {
+        return Ok(ModuleCachePrep::Cached(parts));
     }
     Ok(ModuleCachePrep::CompileNeeded(Some(key_input)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_cached_module_artifacts(
+    adm: &mut AdmittedToolchain,
+    olean_cache: &OleanCache,
+    olean_ledger: &mut BTreeMap<PathBuf, String>,
+    path_sha_cache: &mut BTreeMap<String, String>,
+    lib_dir: &Path,
+    module: &str,
+    edge_list: &[ImportEdge],
+    loaded_parts: &LoadedCacheParts,
+    record_ledger: bool,
+) -> Result<(), Failure> {
+    // Materialize into `stage/lib/` strictly inside `commit` (never in
+    // `prepare`) so an earlier parallel DAG failure/timeout cannot leave
+    // uncommitted, unledgered `.olean*` files in `stage/lib/`.
+    let hit = materialize_loaded_parts(loaded_parts, lib_dir, &module.replace('.', "/"))?;
+    finish_module_artifacts(
+        adm,
+        olean_cache,
+        olean_ledger,
+        path_sha_cache,
+        module,
+        edge_list,
+        &hit.materialized_parts,
+        record_ledger,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1370,6 +1396,17 @@ pub struct CheckerTelemetry {
     pub subprocess_count: u64,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParallelCompileHookPhase {
+    Prepare,
+    Run,
+}
+
+#[cfg(test)]
+pub(crate) type ParallelCompileHook =
+    std::sync::Arc<dyn Fn(ParallelCompileHookPhase, &str) -> Result<(), Failure> + Send + Sync>;
+
 /// Executes Lean 4.35.0 compilation and `TrustedBoundary.lean` inspection
 /// inside a private `0o700` staging directory with optional OS containment
 /// (`ExecSeal`).
@@ -1390,6 +1427,8 @@ pub struct Checker {
     lean_memory_mb: Option<u32>,
     #[cfg(test)]
     expected_sysroot_manifest_sha256_for_test: Option<String>,
+    #[cfg(test)]
+    parallel_compile_hook_for_test: Option<ParallelCompileHook>,
     sandbox_mode: SandboxMode,
     sandbox_runtime: Option<SandboxRuntime>,
     probed_backend: Option<ActiveSandbox>,
@@ -1494,6 +1533,8 @@ impl Checker {
             lean_memory_mb: None,
             #[cfg(test)]
             expected_sysroot_manifest_sha256_for_test: None,
+            #[cfg(test)]
+            parallel_compile_hook_for_test: None,
             sandbox_mode: SandboxMode::PreferBwrapOrLandlock,
             sandbox_runtime: None,
             probed_backend: None,
@@ -1514,6 +1555,11 @@ impl Checker {
     #[cfg(test)]
     pub(crate) fn set_expected_sysroot_manifest_sha256_for_test(&mut self, sha: impl Into<String>) {
         self.expected_sysroot_manifest_sha256_for_test = Some(sha.into());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_parallel_compile_hook_for_test(&mut self, hook: Option<ParallelCompileHook>) {
+        self.parallel_compile_hook_for_test = hook;
     }
 
     /// Configure whether Action `5c` additionally executes `con-leche` and
@@ -1811,6 +1857,11 @@ impl Checker {
     /// early preflight failure before compilation produced any artifacts).
     pub fn export_target_oleans(&self, dest: &Path) -> Result<bool, Failure> {
         self.export_target_oleans_gated(dest, true)
+    }
+
+    #[doc(hidden)]
+    pub fn olean_ledger_is_empty(&self) -> bool {
+        self.olean_ledger.is_empty()
     }
 
     fn is_gated_authored_proof(&self, rel: &Path, include_authored_proofs: bool) -> bool {
@@ -3399,6 +3450,8 @@ impl Checker {
                 child_timeout,
                 olean_cache,
                 olean_ledger,
+                #[cfg(test)]
+                parallel_compile_hook_for_test,
                 ..
             } = self;
             let stage: &Path = stage;
@@ -3406,6 +3459,8 @@ impl Checker {
             let subprocess_count: &AtomicU64 = subprocess_count;
             let compiled_roles: &BTreeMap<String, TargetRole> = compiled_roles;
             let child_timeout = *child_timeout;
+            #[cfg(test)]
+            let parallel_compile_hook_for_test = parallel_compile_hook_for_test.as_deref();
             let adm = admitted
                 .as_mut()
                 .expect("toolchain admission verified above");
@@ -3437,14 +3492,13 @@ impl Checker {
                     let src_path = &sources[module];
                     let disable_auto_implicit =
                         compiled_roles.get(module) == Some(&TargetRole::Specification);
-                    match prepare_module_cache(
+                    let prep = match prepare_module_cache(
                         olean_cache,
                         adm,
                         module,
                         edge_list,
                         mod_is_module,
                         src_path,
-                        &lib_dir,
                         warn_as_err,
                         disable_auto_implicit,
                         false,
@@ -3453,7 +3507,7 @@ impl Checker {
                         path_sha_cache,
                         transitive_memo,
                     )? {
-                        ModuleCachePrep::Cached(parts) => Ok(PreparedModuleCompile::Cached(parts)),
+                        ModuleCachePrep::Cached(parts) => PreparedModuleCompile::Cached(parts),
                         ModuleCachePrep::CompileNeeded(cache_key) => {
                             let setup_path = stage.join(format!("{module}.setup.json"));
                             write_setup_json_to_path(
@@ -3480,53 +3534,65 @@ impl Checker {
                                 disable_auto_implicit,
                                 false,
                             );
-                            Ok(PreparedModuleCompile::Compile {
+                            PreparedModuleCompile::Compile {
                                 work: (output, compile_args),
+                                cache_key,
+                            }
+                        }
+                    };
+                    #[cfg(test)]
+                    if let Some(hook) = parallel_compile_hook_for_test {
+                        hook(ParallelCompileHookPhase::Prepare, module)?;
+                    }
+                    Ok(prep)
+                },
+                |idx, prep| {
+                    #[cfg(test)]
+                    if let Some(hook) = parallel_compile_hook_for_test {
+                        hook(ParallelCompileHookPhase::Run, &order[idx])?;
+                    }
+                    match prep {
+                        PreparedModuleCompile::Cached(parts) => {
+                            Ok(ExecutedModuleCompile::Cached(parts))
+                        }
+                        PreparedModuleCompile::Compile {
+                            work: (output_path, compile_args),
+                            cache_key,
+                        } => {
+                            let module = &order[idx];
+                            let label = format!("compile-{module}");
+                            subprocess_count.fetch_add(1, Ordering::Relaxed);
+                            let output = run_direct_lean_command(
+                                &exec_lean,
+                                &compile_args,
+                                stage,
+                                environment,
+                                None,
+                                child_timeout,
+                                &label,
+                                RLIMIT_FSIZE_BYTES,
+                            )?;
+                            check_lean_output(&label, output, false)?;
+                            let mod_arts = collect_compiled_artifacts(module, &output_path)?;
+                            let mut parts_with_sha =
+                                Vec::with_capacity(mod_arts.olean_parts.len());
+                            for part_path in mod_arts.olean_parts {
+                                let suffix = olean_part_suffix(&part_path)?.to_owned();
+                                let path = PathBuf::from(&part_path);
+                                let bytes = SafeFs::read_regular_nofollow_capped(
+                                    &path,
+                                    MAX_OLEAN_BYTES,
+                                    "compile",
+                                )?;
+                                validate_olean_v2_header(&bytes, &part_path, "compile")?;
+                                let sha = sha256_bytes(&bytes);
+                                parts_with_sha.push((suffix, path, sha));
+                            }
+                            Ok(ExecutedModuleCompile::Compiled {
+                                done: parts_with_sha,
                                 cache_key,
                             })
                         }
-                    }
-                },
-                |idx, prep| match prep {
-                    PreparedModuleCompile::Cached(parts) => {
-                        Ok(ExecutedModuleCompile::Cached(parts))
-                    }
-                    PreparedModuleCompile::Compile {
-                        work: (output_path, compile_args),
-                        cache_key,
-                    } => {
-                        let module = &order[idx];
-                        let label = format!("compile-{module}");
-                        subprocess_count.fetch_add(1, Ordering::Relaxed);
-                        let output = run_direct_lean_command(
-                            &exec_lean,
-                            &compile_args,
-                            stage,
-                            environment,
-                            None,
-                            child_timeout,
-                            &label,
-                            RLIMIT_FSIZE_BYTES,
-                        )?;
-                        check_lean_output(&label, output, false)?;
-                        let mod_arts = collect_compiled_artifacts(module, &output_path)?;
-                        let mut parts_with_sha = Vec::with_capacity(mod_arts.olean_parts.len());
-                        for part_path in mod_arts.olean_parts {
-                            let suffix = olean_part_suffix(&part_path)?.to_owned();
-                            let path = PathBuf::from(&part_path);
-                            let bytes = SafeFs::read_regular_nofollow_capped(
-                                &path,
-                                MAX_OLEAN_BYTES,
-                                "compile",
-                            )?;
-                            validate_olean_v2_header(&bytes, &part_path, "compile")?;
-                            let sha = sha256_bytes(&bytes);
-                            parts_with_sha.push((suffix, path, sha));
-                        }
-                        Ok(ExecutedModuleCompile::Compiled {
-                            done: parts_with_sha,
-                            cache_key,
-                        })
                     }
                 },
                 |(adm, olean_cache, olean_ledger, path_sha_cache, _, completed, cached_count, cb),
@@ -3535,17 +3601,17 @@ impl Checker {
                     let module = &order[idx];
                     let is_cached = matches!(exec_res, ExecutedModuleCompile::Cached(_));
                     let res = match exec_res {
-                        ExecutedModuleCompile::Cached(parts_with_sha) => {
-                            finish_module_artifacts(
+                        ExecutedModuleCompile::Cached(loaded_parts) => {
+                            commit_cached_module_artifacts(
                                 adm,
                                 olean_cache,
                                 olean_ledger,
                                 path_sha_cache,
+                                &lib_dir,
                                 module,
                                 &imports[module],
-                                &parts_with_sha,
+                                &loaded_parts,
                                 false,
-                                None,
                             )
                         }
                         ExecutedModuleCompile::Compiled { done: parts_with_sha, cache_key } => {
@@ -3598,12 +3664,16 @@ impl Checker {
             child_timeout,
             olean_cache,
             olean_ledger,
+            #[cfg(test)]
+            parallel_compile_hook_for_test,
             ..
         } = self;
         let child_timeout = *child_timeout;
         let subprocess_count: &AtomicU64 = subprocess_count;
         let compiled_roles: &BTreeMap<String, TargetRole> = compiled_roles;
         let generated_modules: &BTreeSet<String> = generated_modules;
+        #[cfg(test)]
+        let parallel_compile_hook_for_test = parallel_compile_hook_for_test.as_deref();
         let adm = admitted.as_mut().expect("toolchain admission verified above");
         let total = order.len();
         let mut path_sha_cache = BTreeMap::new();
@@ -3657,14 +3727,13 @@ impl Checker {
                 }
                 let mod_warn_as_err =
                     warn_as_err || (target_rejection && is_bundled_theory_module(module));
-                match prepare_module_cache(
+                let prep = match prepare_module_cache(
                     olean_cache,
                     adm,
                     module,
                     edge_list,
                     mod_is_module,
                     src_path,
-                    &lib_dir,
                     mod_warn_as_err,
                     disable_auto_implicit,
                     skip_kernel_tc,
@@ -3673,7 +3742,7 @@ impl Checker {
                     path_sha_cache,
                     transitive_memo,
                 )? {
-                    ModuleCachePrep::Cached(parts) => Ok(PreparedModuleCompile::Cached(parts)),
+                    ModuleCachePrep::Cached(parts) => PreparedModuleCompile::Cached(parts),
                     ModuleCachePrep::CompileNeeded(cache_key) => {
                         let run_id = counter.fetch_add(1, Ordering::Relaxed) + 1;
                         let (_run_dir, in_dir, out_dir, tmp_dir) =
@@ -3738,37 +3807,50 @@ impl Checker {
                             extra_env: BTreeMap::new(),
                             timeout: child_timeout,
                         };
-                        Ok(PreparedModuleCompile::Compile {
+                        PreparedModuleCompile::Compile {
                             work: (policy, out_dir, tmp_dir, leaf, mod_is_module),
+                            cache_key,
+                        }
+                    }
+                };
+                #[cfg(test)]
+                if let Some(hook) = parallel_compile_hook_for_test {
+                    hook(ParallelCompileHookPhase::Prepare, module)?;
+                }
+                Ok(prep)
+            },
+            |idx, prep| {
+                #[cfg(test)]
+                if let Some(hook) = parallel_compile_hook_for_test {
+                    hook(ParallelCompileHookPhase::Run, &order[idx])?;
+                }
+                match prep {
+                    PreparedModuleCompile::Cached(parts) => {
+                        Ok(ExecutedModuleCompile::Cached(parts))
+                    }
+                    PreparedModuleCompile::Compile {
+                        work: (policy, out_dir, tmp_dir, leaf, mod_is_module),
+                        cache_key,
+                    } => {
+                        let module = &order[idx];
+                        let label = format!("compile-{module}");
+                        subprocess_count.fetch_add(1, Ordering::Relaxed);
+                        let output = runtime.execute(&policy);
+                        let _ = fs::remove_dir_all(&tmp_dir);
+                        let output = output?;
+                        let allow_proof_resource_limit = target_rejection
+                            && is_authored_proof_module(module, compiled_roles, generated_modules);
+                        check_lean_output_with_policy(
+                            &label,
+                            output,
+                            target_rejection,
+                            allow_proof_resource_limit,
+                        )?;
+                        Ok(ExecutedModuleCompile::Compiled {
+                            done: (out_dir, leaf, mod_is_module),
                             cache_key,
                         })
                     }
-                }
-            },
-            |idx, prep| match prep {
-                PreparedModuleCompile::Cached(parts) => Ok(ExecutedModuleCompile::Cached(parts)),
-                PreparedModuleCompile::Compile {
-                    work: (policy, out_dir, tmp_dir, leaf, mod_is_module),
-                    cache_key,
-                } => {
-                    let module = &order[idx];
-                    let label = format!("compile-{module}");
-                    subprocess_count.fetch_add(1, Ordering::Relaxed);
-                    let output = runtime.execute(&policy);
-                    let _ = fs::remove_dir_all(&tmp_dir);
-                    let output = output?;
-                    let allow_proof_resource_limit = target_rejection
-                        && is_authored_proof_module(module, compiled_roles, generated_modules);
-                    check_lean_output_with_policy(
-                        &label,
-                        output,
-                        target_rejection,
-                        allow_proof_resource_limit,
-                    )?;
-                    Ok(ExecutedModuleCompile::Compiled {
-                        done: (out_dir, leaf, mod_is_module),
-                        cache_key,
-                    })
                 }
             },
             |(adm, olean_cache, olean_ledger, path_sha_cache, _, completed, cached_count, cb, _),
@@ -3777,19 +3859,17 @@ impl Checker {
                 let module = &order[idx];
                 let is_cached = matches!(exec_res, ExecutedModuleCompile::Cached(_));
                 let res = match exec_res {
-                    ExecutedModuleCompile::Cached(parts_with_sha) => {
-                        finish_module_artifacts(
-                            adm,
-                            olean_cache,
-                            olean_ledger,
-                            path_sha_cache,
-                            module,
-                            &imports[module],
-                            &parts_with_sha,
-                            true,
-                            None,
-                        )
-                    }
+                    ExecutedModuleCompile::Cached(loaded_parts) => commit_cached_module_artifacts(
+                        adm,
+                        olean_cache,
+                        olean_ledger,
+                        path_sha_cache,
+                        &lib_dir,
+                        module,
+                        &imports[module],
+                        &loaded_parts,
+                        true,
+                    ),
                     ExecutedModuleCompile::Compiled {
                         done: (out_dir, leaf, mod_is_module),
                         cache_key,
@@ -7157,6 +7237,170 @@ mod process_tests {
     }
 
     #[test]
+    fn parallel_cache_hit_on_beaten_branch_does_not_leak_unledgered_oleans() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let prefix = root.join("sysroot");
+        fs::create_dir_all(prefix.join("lib/lean")).unwrap();
+        fs::write(prefix.join("lib/lean/Init.olean"), b"init").unwrap();
+        let lean = root.join("lean");
+        write_executable_script(
+            &lean,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n--version) printf 'Lean 4.35\\n'; exit ;;\n\
+                 --print-prefix) printf '%s\\n' '{}'; exit ;;\nesac\n\
+                 out=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n\
+                   case \"$1\" in\n-o) out=\"$2\"; shift 2 ;;\n*) shift ;;\nesac\n\
+                 done\nif [ -n \"$out\" ]; then\n\
+                   printf 'olean\\0024.34.1\\000synthetic' > \"$out\"\nexit 0\n\
+                 fi\nexit 1\n",
+                prefix.display()
+            ),
+        );
+        let inspector = root.join("trusted/audit/TrustedBoundary.lean");
+        fs::create_dir_all(inspector.parent().unwrap()).unwrap();
+        fs::write(&inspector, "-- stub\n").unwrap();
+
+        let mut checker = Checker::new_with_env(&root, Some(&lean), []).unwrap();
+        checker.set_allow_unpinned_lean(true);
+        checker.set_sandbox_mode(SandboxMode::Unsandboxed);
+        checker.set_use_olean_cache(true);
+        checker.set_allow_unsandboxed_disk_cache_for_test(true);
+        let cache_dir = root.join("olean_cache");
+        checker.set_olean_disk_cache_dir_for_test(Some(cache_dir));
+        let lean_sha = checker.tool_admission().unwrap().lean_sha256.clone();
+        let sysroot_sha = checker.ensure_sysroot_manifest_sha256().unwrap();
+
+        let cached_src = root.join("InitLemmas.lean");
+        let cached_src_bytes = b"prelude\ntheorem trivial_cached : True := True.intro\n";
+        fs::write(&cached_src, cached_src_bytes).unwrap();
+        let gate_src = root.join("Gate.lean");
+        fs::write(&gate_src, "prelude\ntheorem gate_ok : True := True.intro\n").unwrap();
+        let fail_src = root.join("Fail.lean");
+        fs::write(&fail_src, "prelude\ntheorem fail_stub : True := True.intro\n").unwrap();
+
+        let mut fake_olean = crate::core::OLEAN_V2_MAGIC.to_vec();
+        fake_olean.extend_from_slice(b"\x014.34.1\0\0payload");
+        let cached_olean_path = root.join("src_InitLemmas.olean");
+        fs::write(&cached_olean_path, &fake_olean).unwrap();
+
+        let key_input = OleanCacheKeyInput {
+            kind: CacheKind::Module,
+            module: "Anneal.InitLemmas".to_owned(),
+            lean_sha256: lean_sha,
+            sysroot_manifest_sha256: sysroot_sha,
+            source_sha256: sha256_bytes(cached_src_bytes),
+            is_module: false,
+            flags: canonical_compile_flags_with_skip_kernel_tc(true, false),
+            imports: Vec::new(),
+        };
+        checker
+            .olean_cache
+            .store_compiled(
+                &key_input,
+                &[("olean", &cached_olean_path, &sha256_bytes(&fake_olean))],
+            )
+            .unwrap();
+
+        // 3-node DAG `Anneal.Gate (2) -> Proof.Fail (0)` plus independent
+        // cached `Anneal.InitLemmas (1)`:
+        // - `run(1)` signals `run(2)` and waits on `rx_failed`.
+        // - `run(2)` compiles `Anneal.Gate`, `commit(2)` unlocks node `0`.
+        // - `prepare(0)` holds the DAG scheduler mutex while signaling
+        //   `rx_failed` and returning `Err(sandbox-timeout)`, so `first_error`
+        //   is deterministically recorded before `run(1)` can reacquire the
+        //   mutex and check `beaten`.
+        let order = vec![
+            "Proof.Fail".to_owned(),
+            "Anneal.InitLemmas".to_owned(),
+            "Anneal.Gate".to_owned(),
+        ];
+        let sources = BTreeMap::from([
+            ("Proof.Fail".to_owned(), fail_src),
+            ("Anneal.InitLemmas".to_owned(), cached_src),
+            ("Anneal.Gate".to_owned(), gate_src),
+        ]);
+        let imports = BTreeMap::from([
+            (
+                "Proof.Fail".to_owned(),
+                vec![ImportEdge {
+                    module: "Anneal.Gate".to_owned(),
+                    import_all: false,
+                    is_exported: false,
+                    is_meta: false,
+                }],
+            ),
+            ("Anneal.InitLemmas".to_owned(), Vec::new()),
+            ("Anneal.Gate".to_owned(), Vec::new()),
+        ]);
+        let is_module = BTreeMap::from([
+            ("Proof.Fail".to_owned(), false),
+            ("Anneal.InitLemmas".to_owned(), false),
+            ("Anneal.Gate".to_owned(), false),
+        ]);
+        checker.compiled_roles.insert("Proof.Fail".to_owned(), TargetRole::Proof);
+        checker.compiled_roles.insert("Anneal.Gate".to_owned(), TargetRole::Model);
+
+        let (tx_started, rx_started) = std::sync::mpsc::channel::<()>();
+        let rx_started = std::sync::Mutex::new(rx_started);
+        let (tx_failed, rx_failed) = std::sync::mpsc::channel::<()>();
+        let rx_failed = std::sync::Mutex::new(rx_failed);
+        checker.set_parallel_compile_hook_for_test(Some(std::sync::Arc::new(
+            move |phase, module| match (phase, module) {
+                (ParallelCompileHookPhase::Run, "Anneal.InitLemmas") => {
+                    tx_started.send(()).unwrap();
+                    rx_failed
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    Ok(())
+                }
+                (ParallelCompileHookPhase::Run, "Anneal.Gate") => {
+                    rx_started
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    Ok(())
+                }
+                (ParallelCompileHookPhase::Prepare, "Proof.Fail") => {
+                    tx_failed.send(()).unwrap();
+                    Err(Failure::operational("sandbox-timeout", "timeout"))
+                }
+                _ => Ok(()),
+            },
+        )));
+
+        let dag_err = checker
+            .compile_lean_modules_parallel(
+                &order, &sources, &imports, &is_module, "lib", false, true, 2,
+            )
+            .unwrap_err();
+        checker.set_parallel_compile_hook_for_test(None);
+        assert_eq!(dag_err.phase, "sandbox-timeout");
+        assert_eq!(checker.olean_cache_stats(), (1, 1));
+
+        let lib_dir = checker.stage.join("lib");
+        assert!(
+            !lib_dir.join("Anneal/InitLemmas.olean").exists(),
+            "beaten cached node must not materialize unledgered .olean into stage/lib/"
+        );
+        assert!(
+            lib_dir.join("Anneal/Gate.olean").is_file(),
+            "committed dependency must materialize into stage/lib/"
+        );
+
+        let dest = root.join("lean-lib");
+        assert!(
+            checker.export_target_oleans_gated(&dest, false).unwrap(),
+            "committed dependencies must still export cleanly after beaten cache hit"
+        );
+        assert!(dest.join("Anneal/Gate.olean").is_file());
+        assert!(!dest.join("Anneal/InitLemmas.olean").exists());
+    }
+
+    #[test]
     fn export_target_oleans_gated_rejects_invalid_and_trailing_slash_symlink_dests() {
         let checkout = tempfile::tempdir().unwrap();
         let checker = shell_checker(checkout.path());
@@ -7210,6 +7454,36 @@ mod process_tests {
             assert_eq!(err_plain.phase, "export-lean-lib");
             assert!(sentinel.exists());
         }
+    }
+
+    #[test]
+    fn export_target_oleans_gated_omits_authored_proof_when_ledger_populated() {
+        let checkout = tempfile::tempdir().unwrap();
+        let mut checker = shell_checker(checkout.path());
+        assert!(checker.olean_ledger_is_empty());
+
+        let stage_lib = checker.stage.join("lib");
+        fs::create_dir_all(&stage_lib).unwrap();
+        let spec_olean = stage_lib.join("Spec.olean");
+        let proof_olean = stage_lib.join("ProofHelper.olean");
+        let spec_bytes = b"spec-olean";
+        let proof_bytes = b"proof-helper-olean";
+        fs::write(&spec_olean, spec_bytes).unwrap();
+        fs::write(&proof_olean, proof_bytes).unwrap();
+        checker.olean_ledger.insert(spec_olean, sha256_bytes(spec_bytes));
+        checker.olean_ledger.insert(proof_olean, sha256_bytes(proof_bytes));
+        checker.compiled_roles.insert("Spec".to_owned(), TargetRole::Specification);
+        checker.compiled_roles.insert("ProofHelper".to_owned(), TargetRole::Proof);
+        assert!(!checker.olean_ledger_is_empty());
+
+        let work = tempfile::tempdir().unwrap();
+        let dest = work.path().join("lean-lib");
+        assert!(checker.export_target_oleans_gated(&dest, false).unwrap());
+        assert!(dest.join("Spec.olean").is_file());
+        assert!(
+            !dest.join("ProofHelper.olean").exists(),
+            "authored Proof-role olean must be gated out when include_authored_proofs = false"
+        );
     }
 
     #[test]

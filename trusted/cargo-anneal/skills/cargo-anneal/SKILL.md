@@ -271,9 +271,12 @@ stderr if stdout is empty.
 
 For diagnostics, rerun with `--artifacts <dir>` (add `--export-lean-lib` to
 copy Door-1-verified `.olean` files to `<dir>/lean-lib/`, omitting `proof`
-`.olean`s on `proof_failed` exit `1` and exporting nothing on `tool_failed` exit
-`2`). Receipt Schema v3 (`"schema_version": 3`) enforces a Uniform Flag-Driven
-Taint Law across `--allow-unpinned-lean` (records `unpinned_lean`),
+`.olean`s on `proof_failed` exit `1`, best-effort exporting already-compiled
+non-proof dependencies on `sandbox-timeout` or module `compile-*` `tool_failed`
+exit `2` runs without exporting on `target-audit` rejections or Door 1
+failures; human failure cards display a `Code` line alongside `Detail` and
+`Hint`). Receipt Schema v3 (`"schema_version": 3`) enforces a Uniform
+Flag-Driven Taint Law across `--allow-unpinned-lean` (records `unpinned_lean`),
 `--allow-unsandboxed-elaboration` (`"elaboration_sandbox": "none"`),
 `--allow-sorry-in-proof` (records `sorry_declarations` in `proof` modules
 only), `--allow-unstable-feature <NAME>` (records `unstable_features`), and

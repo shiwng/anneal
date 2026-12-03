@@ -634,8 +634,11 @@ toolchain integration:
   which classify as `proof_failed` with structured `"reason"`
   (`"heartbeat_limit_exceeded"` or `"recursion_depth_exceeded"`) so non-proof
   `.olean`s remain exported for debugging while negative and mutation checks
-  refuse to credit them as kills—and exports nothing on `tool_failed`
-  (exit `2`).
+  refuse to credit them as kills. On `sandbox-timeout` or Lean module
+  compilation (`compile-*`, excluding `compile-inspector`) `tool_failed`
+  failures (exit `2`), it best-effort exports ledgered non-proof dependencies
+  without masking the primary error; other `tool_failed` failures (including
+  `target-audit` rejections and Door 1 failures) export nothing.
 - `--lean-memory-mb <MB>`: sets Lean's `-M<MB>` memory limit (`resolve-imports`
   enforces a `4096` MiB floor).
 - `--max-inspector-output-bytes <BYTES>`: sets the maximum Lean inspector

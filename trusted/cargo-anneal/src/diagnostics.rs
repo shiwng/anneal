@@ -6,15 +6,113 @@
 // This file may not be copied, modified, or distributed except according to
 // those terms.
 
-//! Actionable diagnostic hints for `cargo anneal verify` failure receipts.
+//! Actionable diagnostic classification and hints for `cargo anneal verify`
+//! failure receipts.
 //!
-//! Maps opaque compiler, capture, cargo-shortcut, syntactic-preflight, and
-//! Lean JSON diagnostic payloads to concise developer guidance without mutating
-//! the underlying [`FailureReceipt`](crate::verify) `detail` contract.
+//! Maps opaque compiler, capture, cargo-shortcut, syntactic-preflight, timeout,
+//! and Lean JSON diagnostic payloads to stable [`DiagnosticCode`] tags and
+//! concise developer guidance without mutating the underlying
+//! [`FailureReceipt`](crate::verify) `detail` contract.
 
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use serde_json::Value;
+
+const MAX_ERROR_DIAGNOSTICS: usize = 64;
+const MAX_NON_ERROR_DIAGNOSTICS: usize = 8;
+const PREDICATE_HEAD_BYTES: usize = 4096;
+const PREDICATE_TAIL_BYTES: usize = 2048;
+
+/// Closed taxonomy of diagnostic tags printed in human-readable failure cards
+/// (kept strictly outside Receipt v3 JSON).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticCode {
+    SandboxTimeout,
+    AuditPolicyViolation,
+    LeanKernelDeepRecursion,
+    LeanMaxRecDepth,
+    LeanMaxHeartbeats,
+    LeanRestrictedFoundation,
+    LeanRewriteMotiveInvalid,
+    LeanDsimpNoProgress,
+    LeanTypeOrDefeqMismatch,
+    LeanUnsolvedGoals,
+    LeanCompileOther,
+    CaptureUnsupported,
+    CaptureCompilerFailed,
+    RetentionEexist,
+    OperationalOther,
+}
+
+impl DiagnosticCode {
+    /// Exhaustive variants matching [`Self::ALL`] for unit tests.
+    #[cfg(test)]
+    pub const VARIANTS: &[Self] = &[
+        Self::SandboxTimeout,
+        Self::AuditPolicyViolation,
+        Self::LeanKernelDeepRecursion,
+        Self::LeanMaxRecDepth,
+        Self::LeanMaxHeartbeats,
+        Self::LeanRestrictedFoundation,
+        Self::LeanRewriteMotiveInvalid,
+        Self::LeanDsimpNoProgress,
+        Self::LeanTypeOrDefeqMismatch,
+        Self::LeanUnsolvedGoals,
+        Self::LeanCompileOther,
+        Self::CaptureUnsupported,
+        Self::CaptureCompilerFailed,
+        Self::RetentionEexist,
+        Self::OperationalOther,
+    ];
+
+    /// Exhaustive wire codes for human-card formatting and unit tests.
+    #[cfg(test)]
+    pub const ALL: &[&'static str] = &[
+        "sandbox_timeout",
+        "audit_policy_violation",
+        "lean_kernel_deep_recursion",
+        "lean_max_rec_depth",
+        "lean_max_heartbeats",
+        "lean_restricted_foundation",
+        "lean_rewrite_motive_invalid",
+        "lean_dsimp_no_progress",
+        "lean_type_or_defeq_mismatch",
+        "lean_unsolved_goals",
+        "lean_compile_other",
+        "capture_unsupported",
+        "capture_compiler_failed",
+        "retention_eexist",
+        "operational_other",
+    ];
+
+    /// Stable snake_case code string emitted in human failure cards.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SandboxTimeout => "sandbox_timeout",
+            Self::AuditPolicyViolation => "audit_policy_violation",
+            Self::LeanKernelDeepRecursion => "lean_kernel_deep_recursion",
+            Self::LeanMaxRecDepth => "lean_max_rec_depth",
+            Self::LeanMaxHeartbeats => "lean_max_heartbeats",
+            Self::LeanRestrictedFoundation => "lean_restricted_foundation",
+            Self::LeanRewriteMotiveInvalid => "lean_rewrite_motive_invalid",
+            Self::LeanDsimpNoProgress => "lean_dsimp_no_progress",
+            Self::LeanTypeOrDefeqMismatch => "lean_type_or_defeq_mismatch",
+            Self::LeanUnsolvedGoals => "lean_unsolved_goals",
+            Self::LeanCompileOther => "lean_compile_other",
+            Self::CaptureUnsupported => "capture_unsupported",
+            Self::CaptureCompilerFailed => "capture_compiler_failed",
+            Self::RetentionEexist => "retention_eexist",
+            Self::OperationalOther => "operational_other",
+        }
+    }
+}
+
+/// Combined structured classification and optional developer hint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Classification {
+    pub code: DiagnosticCode,
+    pub hint: Option<String>,
+}
 
 /// Pattern rule mapping a substring in a failure detail to a developer hint.
 struct DetailRule {
@@ -26,9 +124,9 @@ struct DetailRule {
 /// `Drop` terminator whose glue the model does not run.
 const DROP_GLUE_HINT: &str = "Profile v2 runs the drop glue of `Vec` and `Box` and walks tuples, arrays, \
                               crate-local structs, payload enums, and self-recursive ADTs field by \
-                              field; it refuses other `Drop` impls, `ManuallyDrop`, generic types, \
-                              and the other cases listed in `docs/alpha.md`. Keep such values out \
-                              of verified functions or narrow scope with `--select <fn>`.";
+                              field; it refuses other `Drop` impls, `ManuallyDrop`, non-trivial drop \
+                              paths, and generic types. Keep such values out of verified functions or \
+                              narrow scope with `--select <fn>`.";
 
 const CARGO_RULES: &[DetailRule] = &[
     DetailRule {
@@ -158,12 +256,6 @@ const UNSUPPORTED_CAPTURE_RULES: &[DetailRule] = &[
 
 const AUDIT_POLICY_RULES: &[DetailRule] = &[
     DetailRule {
-        needle: "cannot import ",
-        hint: "Specification modules (`Spec`) must stay pure and may only import `Trusted.*` or \
-               other specification/model modules; move proof automation imports such as \
-               `Anneal.MirWp` into `Proof.lean`.",
-    },
-    DetailRule {
         needle: "Lean.Parser.Term.sorry",
         hint: "`sorry` is strictly forbidden in specification modules even when \
                `--allow-sorry-in-proof` is passed. Remove `sorry` from `Spec.lean`; place temporary \
@@ -183,36 +275,90 @@ const AUDIT_POLICY_RULES: &[DetailRule] = &[
     DetailRule {
         needle: "policy:target theorem type differs from Expected",
         hint: "Your proof theorem (`Proof.verify` by default) does not match `Expected.claim` (or \
-               `--spec-decl`). Run `cargo anneal init` or `cargo anneal skill --example` to check \
-               the required theorem signature.",
+               `--spec-decl`). Run `cargo anneal init`, `cargo anneal skill spec-authoring`, or \
+               `cargo anneal skill --example` to check the required theorem signature.",
     },
 ];
+
+const SPEC_CANNOT_IMPORT_HINT: &str = "Specification modules (`Spec`) must stay pure and may only \
+                                       import `Trusted.*` or other specification/model modules; \
+                                       move proof automation imports such as `Anneal.MirWp` into \
+                                       `Proof.lean`.";
+
+fn is_spec_cannot_import_detail(detail: &str) -> bool {
+    detail.split_once(" cannot import ").is_some_and(|(lhs, _)| is_spec_module(lhs))
+}
 
 fn match_rule(rules: &[DetailRule], text: &str) -> Option<&'static str> {
     rules.iter().find(|rule| text.contains(rule.needle)).map(|rule| rule.hint)
 }
 
-/// Produce a concise, human-actionable hint for a verification failure receipt,
-/// returning `None` when the raw `detail` is already self-explanatory.
-pub fn hint_for_failure(status: &str, phase: &str, detail: &str) -> Option<String> {
-    if let Some(hint) = hint_for_child_timeout(detail) {
-        return hint;
+/// Classify a verification failure into a [`DiagnosticCode`] and optional
+/// developer hint without mutating the underlying receipt detail.
+pub fn classify_and_hint(
+    status: &str,
+    phase: &str,
+    reason: Option<&str>,
+    detail: &str,
+    authored_sources: &[(&str, &str)],
+) -> Classification {
+    // Priority 1: strict timeout precedence before any JSON parse, source
+    // buffer scan, or policy rule evaluation (anti-spoofing guarantee).
+    let parsed_timeout = hint_for_child_timeout(detail);
+    if phase == "sandbox-timeout" || parsed_timeout.is_some() {
+        return Classification {
+            code: DiagnosticCode::SandboxTimeout,
+            hint: parsed_timeout.flatten(),
+        };
     }
     match phase {
-        "capture-tool" | "toolchain" => Some(hint_for_capture_tool(phase, detail)),
-        "cargo" => match_rule(CARGO_RULES, detail).map(str::to_owned),
-        "proof" => hint_for_proof_phase(detail),
-        "capture" => hint_for_capture(status, detail),
-        "sandbox" => hint_for_sandbox(detail),
-        "audit" => hint_for_audit(detail),
-        "retention" if detail.contains("already exists") || detail.contains("File exists") => Some(
-            "Pass a new non-existent directory path to `--artifacts <dir>`, or add \
-                 `--overwrite-artifacts` to replace an artifact directory that `verify` wrote \
-                 earlier; other existing paths are never overwritten."
-                .into(),
-        ),
-        _ => None,
+        "capture-tool" | "toolchain" => Classification {
+            code: DiagnosticCode::OperationalOther,
+            hint: Some(hint_for_capture_tool(phase, detail)),
+        },
+        "cargo" => Classification {
+            code: DiagnosticCode::OperationalOther,
+            hint: match_rule(CARGO_RULES, detail).map(str::to_owned),
+        },
+        "proof" => Classification {
+            code: DiagnosticCode::OperationalOther,
+            hint: hint_for_proof_phase(detail),
+        },
+        "capture" => Classification {
+            code: if status == "compiler_failed" {
+                DiagnosticCode::CaptureCompilerFailed
+            } else if status == "unsupported" {
+                DiagnosticCode::CaptureUnsupported
+            } else {
+                DiagnosticCode::OperationalOther
+            },
+            hint: hint_for_capture(status, detail),
+        },
+        "sandbox" => Classification {
+            code: DiagnosticCode::OperationalOther,
+            hint: hint_for_sandbox(detail),
+        },
+        "audit" => classify_audit(status, reason, detail, authored_sources),
+        "retention" if detail.contains("already exists") || detail.contains("File exists") => {
+            Classification {
+                code: DiagnosticCode::RetentionEexist,
+                hint: Some(
+                    "Pass a new non-existent directory path to `--artifacts <dir>`, or add \
+                     `--overwrite-artifacts` to replace an artifact directory that `verify` wrote \
+                     earlier; other existing paths are never overwritten."
+                        .into(),
+                ),
+            }
+        }
+        _ => Classification { code: DiagnosticCode::OperationalOther, hint: None },
     }
+}
+
+/// Produce a concise, human-actionable hint for a verification failure receipt,
+/// returning `None` when the raw `detail` is already self-explanatory.
+#[cfg(test)]
+pub fn hint_for_failure(status: &str, phase: &str, detail: &str) -> Option<String> {
+    classify_and_hint(status, phase, None, detail, &[]).hint
 }
 
 fn hint_for_capture_tool(phase: &str, detail: &str) -> String {
@@ -358,97 +504,506 @@ fn hint_for_sandbox(detail: &str) -> Option<String> {
     None
 }
 
-fn hint_for_audit(detail: &str) -> Option<String> {
-    if let Some(hint) = hint_for_sandbox(detail) {
-        return Some(hint);
+struct ScannedLeanDiag {
+    base_kind: String,
+    window: String,
+    file: String,
+    raw_file: String,
+    line_no: Option<u64>,
+    col_no: Option<u64>,
+    summary: String,
+}
+
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
     }
-    if let Some(hint) = match_rule(AUDIT_POLICY_RULES, detail) {
-        return Some(hint.to_owned());
+    idx
+}
+
+fn ceil_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx < s.len() && !s.is_char_boundary(idx) {
+        idx += 1;
     }
-    if let Some((module, target)) = parse_unsupported_import(detail) {
-        if module == "Init" {
-            if is_spec_module(target) {
-                return Some(format!(
-                    "Lean specification module `{target}` must begin with `prelude` as its \
-                     first non-comment line (without `prelude`, Lean implicitly imports `Init`) \
-                     and import only pinned `Trusted.*` or supported checked math modules (such \
-                     as `Trusted.MirSemantics`). For local unpinned sysroot imports, pass \
-                     `--allow-unpinned-lean --lean <path>`."
-                ));
+    idx
+}
+
+fn head_tail_window(data: &str) -> String {
+    if data.len() <= PREDICATE_HEAD_BYTES + PREDICATE_TAIL_BYTES {
+        return data.to_owned();
+    }
+    let head_end = floor_char_boundary(data, PREDICATE_HEAD_BYTES);
+    let tail_start = ceil_char_boundary(data, data.len().saturating_sub(PREDICATE_TAIL_BYTES));
+    format!("{}\n{}", &data[..head_end], &data[tail_start..])
+}
+
+fn normalize_base_kind(mut kind: &str) -> String {
+    while let Some(rest) = kind.strip_prefix("nested.") {
+        kind = rest;
+    }
+    kind.to_owned()
+}
+
+fn format_diag_summary(
+    file: &str,
+    line_no: Option<u64>,
+    col_no: Option<u64>,
+    window: &str,
+) -> String {
+    let compact: String = window.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = compact.chars().take(140).collect();
+    let ellipsis = if compact.chars().count() > 140 { "..." } else { "" };
+    let loc = match (line_no, col_no) {
+        (Some(l), Some(c)) => format!("{file}:{l}:{c}"),
+        _ => file.to_owned(),
+    };
+    format!("{loc}: {truncated}{ellipsis}")
+}
+
+fn scan_lean_diagnostics(detail: &str) -> (Vec<ScannedLeanDiag>, Vec<ScannedLeanDiag>, usize) {
+    let mut errors = Vec::new();
+    let mut non_errors = Vec::new();
+    let mut total_errors = 0usize;
+    for line in detail.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let Some(severity) = msg["severity"].as_str() else {
+            continue;
+        };
+        let Some(data) = msg["data"].as_str() else {
+            continue;
+        };
+        let base_kind = normalize_base_kind(msg["kind"].as_str().unwrap_or(""));
+        let window = head_tail_window(data);
+        let raw_file = msg["fileName"].as_str().unwrap_or("Proof.lean").replace('\\', "/");
+        let file = display_lean_filename(&raw_file).to_owned();
+        let line_no = msg["pos"]["line"].as_u64();
+        let col_no = msg["pos"]["column"].as_u64();
+        let summary = format_diag_summary(&file, line_no, col_no, &window);
+        let rec = ScannedLeanDiag { base_kind, window, file, raw_file, line_no, col_no, summary };
+        if severity == "error" {
+            total_errors += 1;
+            if errors.len() < MAX_ERROR_DIAGNOSTICS {
+                errors.push(rec);
             }
-            return Some(format!(
-                "Lean module `{target}` must begin with `prelude` as its first non-comment line \
-                 (without `prelude`, Lean implicitly imports `Init`) and import only pinned \
-                 modules such as `Trusted.MirSemantics` or `Anneal.MirWp`. For local unpinned \
-                 sysroot imports, pass `--allow-unpinned-lean --lean <path>`."
-            ));
+        } else if non_errors.len() < MAX_NON_ERROR_DIAGNOSTICS {
+            non_errors.push(rec);
         }
-        if is_spec_module(target) {
-            return Some(format!(
-                "`{module}` is not in the pinned import lock for specification module `{target}`. \
-                 Specifications must begin with `prelude` and may only import pinned `Trusted.*` \
-                 or supported checked math modules (never `Anneal.*`), or pass \
-                 `--allow-unpinned-lean --lean <path>` for local sysroot imports."
-            ));
+    }
+    (errors, non_errors, total_errors)
+}
+
+fn strip_leading_lean_comments_and_module(src: &str) -> &str {
+    let mut rest = src;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
+            continue;
         }
-        return Some(format!(
-            "`{module}` is not in the pinned import lock for `{target}`. Import only pinned \
-             `Trusted.*` / `Anneal.*` / supported checked math modules (and begin the file with \
-             `prelude`), or pass `--allow-unpinned-lean --lean <path>` for local experimentation."
-        ));
+        if let Some(after) = rest.strip_prefix("/-") {
+            let mut depth = 1usize;
+            let bytes = after.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() && depth > 0 {
+                if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'-' {
+                    depth += 1;
+                    i += 2;
+                } else if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if depth > 0 {
+                return "";
+            }
+            rest = &after[i..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("module")
+            && (after.is_empty()
+                || after.starts_with(char::is_whitespace)
+                || after.starts_with("--")
+                || after.starts_with("/-"))
+        {
+            rest = after;
+            continue;
+        }
+        return rest;
     }
-    if let Some(kind) = detail.strip_prefix("policy:unsupported declaration kind ") {
-        let cmd = kind
-            .strip_suffix(" in specification")
-            .unwrap_or(kind)
-            .rsplit('.')
-            .next()
-            .unwrap_or(kind);
-        return Some(format!(
-            "Specification modules permit pure definitions and theorems (`def`, `abbrev`, \
-             `theorem`, `structure`, `inductive`, `class inductive`, `instance`); `{cmd}` is \
-             disallowed in `Spec.lean`. Move examples or proof helpers into `Proof.lean`."
-        ));
+}
+
+fn first_code_line_is_prelude(src: &str) -> bool {
+    let trimmed = strip_leading_lean_comments_and_module(src);
+    trimmed == "prelude"
+        || trimmed
+            .strip_prefix("prelude")
+            .is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_whitespace()))
+}
+
+fn matches_authored_lean_path(diag: &ScannedLeanDiag, name: &str) -> bool {
+    let norm = name.replace('\\', "/");
+    diag.raw_file == norm
+        || diag.raw_file.strip_suffix(&norm).is_some_and(|prefix| prefix.ends_with('/'))
+}
+
+fn unique_match<'a>(mut iter: impl Iterator<Item = &'a (&'a str, &'a str)>) -> Option<&'a str> {
+    match (iter.next(), iter.next()) {
+        (Some((_, content)), None) => Some(*content),
+        _ => None,
     }
-    if detail.contains("in specification") && detail.starts_with("policy:") {
-        return Some(
-            "Specification modules are validated under a strict pure syntactic subset before \
-             elaboration. Move tactical proofs and Lean commands out of `Spec.lean` into \
-             `Proof.lean`."
-                .into(),
-        );
+}
+
+fn prelude_operator_hit(diag: &ScannedLeanDiag, authored_sources: &[(&str, &str)]) -> bool {
+    if diag.window.trim() != "expected token" {
+        return false;
     }
-    if detail.contains("Lean exited ") || detail.contains("Lean terminated by signal ") {
-        return summarize_lean_errors(detail);
+    let (Some(line_no), Some(col_no)) = (diag.line_no, diag.col_no) else {
+        return false;
+    };
+    let Some(src) = unique_match(
+        authored_sources.iter().filter(|(name, _)| matches_authored_lean_path(diag, name)),
+    )
+    .or_else(|| {
+        unique_match(
+            authored_sources
+                .iter()
+                .filter(|(name, _)| *name == diag.file || display_lean_filename(name) == diag.file),
+        )
+    }) else {
+        return false;
+    };
+    if !first_code_line_is_prelude(src) {
+        return false;
     }
-    if (detail.contains("exceeds size cap")
-        || detail.contains("grew past size cap")
-        || detail.contains("regular file exceeds ")
-        || detail.contains("regular file exceeded "))
+    let Some(line_idx) = usize::try_from(line_no).ok().and_then(|n| n.checked_sub(1)) else {
+        return false;
+    };
+    let Some(col_idx) = usize::try_from(col_no).ok() else {
+        return false;
+    };
+    let Some(line_text) = src.lines().nth(line_idx) else {
+        return false;
+    };
+    let Some((byte_off, _)) = line_text.char_indices().nth(col_idx) else {
+        return false;
+    };
+    let mut rest = &line_text[byte_off..];
+    for _ in 0..2 {
+        if let Some(after) = rest.strip_prefix(' ') {
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    rest.starts_with('%')
+        || (rest.starts_with("==") && !rest.starts_with("==="))
+        || (rest.starts_with('/') && !rest.starts_with("/-") && !rest.starts_with("//"))
+}
+
+fn format_first_error_prefix<'a>(first: Option<&'a ScannedLeanDiag>, total: usize) -> Cow<'a, str> {
+    match first {
+        Some(f) => {
+            let extra = if total > 1 {
+                format!(" (+{} more Lean diagnostic(s))", total - 1)
+            } else {
+                String::new()
+            };
+            Cow::Owned(format!("{}{extra}. ", f.summary))
+        }
+        None => Cow::Borrowed(""),
+    }
+}
+
+fn classify_audit(
+    status: &str,
+    reason: Option<&str>,
+    detail: &str,
+    authored_sources: &[(&str, &str)],
+) -> Classification {
+    let (errs, non_errs, total_errs) = scan_lean_diagnostics(detail);
+    let prefix = format_first_error_prefix(errs.first(), total_errs);
+    let is_lean_compiler_output = !errs.is_empty()
+        || !non_errs.is_empty()
+        || detail.starts_with("Lean exited ")
+        || detail.starts_with("Lean terminated by signal ");
+
+    // Priority 2: sandbox containment errors (for callers routed under `audit`)
+    // and audit policy rules / spec preflight violations. Never let unguarded
+    // substrings inside Lean compiler stdout/stderr JSON override compiler
+    // diagnostics or higher-priority Lean errors.
+    if !is_lean_compiler_output {
+        if let Some(hint) = hint_for_sandbox(detail) {
+            return Classification { code: DiagnosticCode::OperationalOther, hint: Some(hint) };
+        }
+        if is_spec_cannot_import_detail(detail) {
+            return Classification {
+                code: DiagnosticCode::AuditPolicyViolation,
+                hint: Some(SPEC_CANNOT_IMPORT_HINT.to_owned()),
+            };
+        }
+        if let Some(hint) = match_rule(AUDIT_POLICY_RULES, detail) {
+            return Classification {
+                code: DiagnosticCode::AuditPolicyViolation,
+                hint: Some(hint.to_owned()),
+            };
+        }
+        if let Some((module, target)) = parse_unsupported_import(detail) {
+            let hint = if module == "Init" {
+                if is_spec_module(target) {
+                    format!(
+                        "Lean specification module `{target}` must begin with `prelude` as its \
+                         first non-comment line (without `prelude`, Lean implicitly imports \
+                         `Init`) and import only pinned `Trusted.*` or supported checked math \
+                         modules (such as `Trusted.MirSemantics`). For local unpinned sysroot \
+                         imports, pass `--allow-unpinned-lean --lean <path>`."
+                    )
+                } else {
+                    format!(
+                        "Lean module `{target}` must begin with `prelude` as its first non-comment \
+                         line (without `prelude`, Lean implicitly imports `Init`) and import only \
+                         pinned modules such as `Trusted.MirSemantics` or `Anneal.MirWp`. For \
+                         local unpinned sysroot imports, pass `--allow-unpinned-lean --lean \
+                         <path>`."
+                    )
+                }
+            } else if is_spec_module(target) {
+                format!(
+                    "`{module}` is not in the pinned import lock for specification module \
+                     `{target}`. Specifications must begin with `prelude` and may only import \
+                     pinned `Trusted.*` or supported checked math modules (never `Anneal.*`), or \
+                     pass `--allow-unpinned-lean --lean <path>` for local sysroot imports."
+                )
+            } else {
+                format!(
+                    "`{module}` is not in the pinned import lock for `{target}`. Import only \
+                     pinned `Trusted.*` / `Anneal.*` / supported checked math modules (and begin \
+                     the file with `prelude`), or pass `--allow-unpinned-lean --lean <path>` for \
+                     local experimentation."
+                )
+            };
+            return Classification {
+                code: DiagnosticCode::LeanRestrictedFoundation,
+                hint: Some(hint),
+            };
+        }
+        if let Some(kind) = detail.strip_prefix("policy:unsupported declaration kind ") {
+            let cmd = kind
+                .strip_suffix(" in specification")
+                .unwrap_or(kind)
+                .rsplit('.')
+                .next()
+                .unwrap_or(kind);
+            return Classification {
+                code: DiagnosticCode::AuditPolicyViolation,
+                hint: Some(format!(
+                    "Specification modules permit pure definitions and theorems (`def`, `abbrev`, \
+                     `theorem`, `structure`, `inductive`, `class inductive`, `instance`); `{cmd}` \
+                     is disallowed in `Spec.lean`. Move examples or proof helpers into \
+                     `Proof.lean`."
+                )),
+            };
+        }
+        if detail.starts_with("policy:") {
+            let hint = detail.contains("in specification").then(|| {
+                "Specification modules are validated under a strict pure syntactic subset before \
+                 elaboration. Move tactical proofs and Lean commands out of `Spec.lean` into \
+                 `Proof.lean`."
+                    .into()
+            });
+            return Classification { code: DiagnosticCode::AuditPolicyViolation, hint };
+        }
+    }
+
+    if errs.is_empty()
+        && (detail.contains("exceeds size cap")
+            || detail.contains("grew past size cap")
+            || detail.contains("regular file exceeds ")
+            || detail.contains("regular file exceeded "))
         && detail.contains("result.json")
     {
         let max_cap = crate::sandbox::MAX_CONFIGURABLE_INSPECTOR_RESULT_BYTES;
         let at_ceiling = detail.contains(&format!(" {max_cap} bytes)"))
             || detail.contains(&format!("({max_cap} bytes)"))
             || detail.contains(&format!(" {max_cap}-byte limit"));
-        if !at_ceiling {
-            return Some(
+        return Classification {
+            code: DiagnosticCode::OperationalOther,
+            hint: (!at_ceiling).then(|| {
                 "Inspector output `result.json` exceeded the output size cap (default 64 MiB). \
                  Pass `--max-inspector-output-bytes <BYTES>` (up to 1 GiB) to raise the limit for \
                  large crate exports."
-                    .into(),
-            );
-        }
+                    .into()
+            }),
+        };
     }
-    None
+
+    // Priority 3: kernel deep recursion (suppress Lean's misleading
+    // maxRecDepth tip).
+    if let Some(kerr) = errs.iter().find(|e| e.window.starts_with("(kernel) deep recursion")) {
+        let loc_prefix = kerr
+            .summary
+            .split(", use `set_option maxRecDepth")
+            .next()
+            .unwrap_or(&kerr.summary)
+            .trim_end_matches('.');
+        let extra = if total_errs > 1 {
+            format!(" (+{} more Lean diagnostic(s))", total_errs - 1)
+        } else {
+            String::new()
+        };
+        return Classification {
+            code: DiagnosticCode::LeanKernelDeepRecursion,
+            hint: Some(format!(
+                "{loc_prefix}{extra}. Lean's kernel hit deep recursion (often from symbolically \
+                 unfolding `2^128` in `Int.subNatNat`/`truncateScalar` or large `rfl` terms); \
+                 raising `maxRecDepth` will not fix this. Use abstract-width helper lemmas in \
+                 `Anneal.MirWp.Scalars` instead of unfolding `Ops.lean` internals (see `cargo \
+                 anneal skill proof-scaling`)."
+            )),
+        };
+    }
+
+    // Priority 4: runtime.maxHeartbeats (matches `stage.rs` resource
+    // precedence).
+    if errs.iter().any(|e| e.base_kind == "runtime.maxHeartbeats")
+        || reason == Some("heartbeat_limit_exceeded")
+    {
+        return Classification {
+            code: DiagnosticCode::LeanMaxHeartbeats,
+            hint: Some(format!(
+                "{prefix}Hit Lean heartbeat limit during elaboration. Split large proof blocks \
+                 into helper lemmas, avoid `simp`/`dsimp` over raw MIR bodies, and see `cargo \
+                 anneal skill proof-scaling`."
+            )),
+        };
+    }
+
+    // Priority 5: runtime.maxRecDepth.
+    if errs.iter().any(|e| e.base_kind == "runtime.maxRecDepth")
+        || reason == Some("recursion_depth_exceeded")
+    {
+        return Classification {
+            code: DiagnosticCode::LeanMaxRecDepth,
+            hint: Some(format!(
+                "{prefix}Hit Lean recursion depth limit (common on `initLocalsLoop` over large \
+                 local counts or deep `rfl` chains). Chunk `initLocalsLoop` setup or factor helper \
+                 lemmas in `Anneal.MirWp` / `Anneal.MirWp.Execution` before raising `maxRecDepth` \
+                 (see `cargo anneal skill proof-scaling`)."
+            )),
+        };
+    }
+
+    // Priority 6: restricted foundation tactics, imports, or prelude infix
+    // operators. Scan error diagnostics only so goal-dump warnings/info notes
+    // never shadow a specific error classification.
+    let has_restricted_diag = errs.iter().any(|e| {
+        e.window.contains("import Std.Tactic.BVDecide")
+            || e.window.contains("Lean.Omega.")
+            || e.window.contains("unknown tactic 'omega'")
+            || e.window.contains("unknown tactic 'bv_decide'")
+    });
+    let has_prelude_op = !authored_sources.is_empty()
+        && errs.iter().any(|e| prelude_operator_hit(e, authored_sources));
+    if has_restricted_diag || has_prelude_op {
+        return Classification {
+            code: DiagnosticCode::LeanRestrictedFoundation,
+            hint: Some(format!(
+                "{prefix}`omega`, `bv_decide`, infix `%`/`/`/`==` without `Init` notation, and \
+                 `Std.*`/`Init` monolith imports are disallowed under Anneal's pinned `prelude` \
+                 foundation lock. Use `Anneal.LinearArith`, `Anneal.BitVec`, `Anneal.InitLemmas`, \
+                 and `Nat.mod`/`Nat.div`/`BEq` spellings (see `cargo anneal skill proof-scaling`)."
+            )),
+        };
+    }
+
+    // Priority 7: dependent if/Decidable rewrite motive mismatch.
+    if errs.iter().any(|e| e.window.contains("motive is not type correct")) {
+        return Classification {
+            code: DiagnosticCode::LeanRewriteMotiveInvalid,
+            hint: Some(format!(
+                "{prefix}Rewriting inside a dependent `if`/`Decidable` branch failed motive \
+                 typechecking. Reduce branch conditions first with `ite_bool_true`/`ite_bool_false` \
+                 or `ite_prop_true`/`ite_prop_false` (`Anneal.MirWp.Scalars`) or `simp only` \
+                 before `rw` (see `cargo anneal skill proof-scaling`)."
+            )),
+        };
+    }
+
+    // Priority 8: dsimp stuck on `have` bindings (`zetaHave := false` default).
+    if errs.iter().any(|e| {
+        e.window.contains("`dsimp` made no progress")
+            || e.window.contains("is not a proposition or let-declaration")
+    }) {
+        return Classification {
+            code: DiagnosticCode::LeanDsimpNoProgress,
+            hint: Some(format!(
+                "{prefix}`dsimp` cannot unfold `have` bindings or `let` bindings converted to \
+                 `have` by an earlier `rw` (`zetaHave := false` default). Run `dsimp only` before \
+                 `rw`, or pass `dsimp (config := {{ zetaHave := true }})` (see `cargo anneal skill \
+                 proof-scaling`)."
+            )),
+        };
+    }
+
+    // Priority 9: type or definitional-equality mismatch.
+    if errs.iter().any(|e| {
+        e.window.contains("Not a definitional equality")
+            || e.window.contains("Type mismatch")
+            || e.window.contains("Application type mismatch")
+    }) {
+        return Classification {
+            code: DiagnosticCode::LeanTypeOrDefeqMismatch,
+            hint: Some(format!(
+                "{prefix}Check that the Rust body satisfies `Spec` and that indices/types in \
+                 `Proof.lean` match `Captured.program` (run `cargo anneal skill spec-authoring` \
+                 or `cargo anneal skill --example`)."
+            )),
+        };
+    }
+
+    // Priority 10: unsolved goals / missing proof placeholders.
+    if errs.iter().any(|e| {
+        e.base_kind == "Tactic.unsolvedGoals"
+            || e.window.contains("unsolved goals")
+            || e.window.contains("don't know how to synthesize placeholder")
+    }) {
+        return Classification {
+            code: DiagnosticCode::LeanUnsolvedGoals,
+            hint: Some(format!(
+                "{prefix}Complete the remaining proof goal(s) in `Proof.lean` (or run `cargo \
+                 anneal skill --example` / `cargo anneal skill proof-scaling`)."
+            )),
+        };
+    }
+
+    if !errs.is_empty() {
+        return Classification {
+            code: DiagnosticCode::LeanCompileOther,
+            hint: Some(prefix.trim_end().to_owned()),
+        };
+    }
+    if is_lean_compiler_output {
+        return Classification { code: DiagnosticCode::LeanCompileOther, hint: None };
+    }
+    if status == "proof_failed" {
+        return Classification { code: DiagnosticCode::AuditPolicyViolation, hint: None };
+    }
+    Classification { code: DiagnosticCode::OperationalOther, hint: None }
 }
 
-/// Point a Lean child timeout at `--child-timeout-secs`, returning `Some(None)`
-/// when the child already ran under the maximum limit so phase-specific hint
-/// rules never inspect untrusted child output or emit setup hints on a timeout.
-/// Only a detail that is itself a child timeout failure matches (`Some(_)`), so
-/// a sandbox probe timeout (reported inside a containment failure) or text
-/// quoted from elsewhere returns `None`.
+/// Point a Lean child timeout at `--child-timeout-secs`, `--export-lean-lib`,
+/// and `proof-scaling`, returning `Some(None)` when the child already ran under
+/// the maximum limit so phase-specific hint rules never inspect untrusted child
+/// output or emit setup hints on a timeout.
 fn hint_for_child_timeout(detail: &str) -> Option<Option<String>> {
     let rest = detail.strip_prefix(crate::sandbox::CHILD_TIMEOUT_DETAIL_PREFIX)?;
     let secs: u64 = rest.split_once('s')?.0.parse().ok()?;
@@ -458,7 +1013,10 @@ fn hint_for_child_timeout(detail: &str) -> Option<Option<String>> {
     Some(Some(format!(
         "A Lean child process exceeded its {secs}-second wall-clock limit ({} by default). \
          Pass `--child-timeout-secs <SECS>` (up to {}) to allow slower elaboration or \
-         kernel checking.",
+         kernel checking, retain compiled dependencies with `--artifacts <DIR> \
+         --export-lean-lib` (using `ci/anneal-lsp` in an Anneal repository checkout for \
+         interactive localization), and run `cargo anneal skill proof-scaling` to \
+         simplify slow proofs.",
         crate::sandbox::DEFAULT_CHILD_TIMEOUT.as_secs(),
         crate::verify::MAX_CHILD_TIMEOUT_SECS
     )))
@@ -481,58 +1039,6 @@ fn display_lean_filename(raw: &str) -> &str {
         }
     }
     Path::new(raw).file_name().and_then(|n| n.to_str()).unwrap_or(raw)
-}
-
-fn summarize_lean_errors(detail: &str) -> Option<String> {
-    let mut errors = Vec::new();
-    let mut full_data = String::new();
-    for line in detail.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with('{') {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if msg["severity"].as_str() != Some("error") {
-            continue;
-        }
-        let file = msg["fileName"].as_str().map(display_lean_filename).unwrap_or("Proof.lean");
-        let line_no = msg["pos"]["line"].as_u64();
-        let col_no = msg["pos"]["column"].as_u64();
-        let data = msg["data"].as_str().unwrap_or("Lean error");
-        if full_data.is_empty() {
-            full_data = data.to_owned();
-        }
-        let compact: String = data.split_whitespace().collect::<Vec<_>>().join(" ");
-        let truncated: String = compact.chars().take(140).collect();
-        let ellipsis = if compact.chars().count() > 140 { "..." } else { "" };
-        let loc = match (line_no, col_no) {
-            (Some(l), Some(c)) => format!("{file}:{l}:{c}"),
-            _ => file.to_owned(),
-        };
-        errors.push(format!("{loc}: {truncated}{ellipsis}"));
-    }
-    let first = errors.first()?;
-    let extra = if errors.len() > 1 {
-        format!(" (+{} more Lean diagnostic(s))", errors.len() - 1)
-    } else {
-        String::new()
-    };
-    let tail = if full_data.contains("Not a definitional equality")
-        || full_data.contains("Type mismatch")
-    {
-        " Check that the Rust body satisfies `Spec` and that indices/types in `Proof.lean` match \
-         `Captured.program`."
-    } else if full_data.contains("don't know how to synthesize placeholder")
-        || full_data.contains("unsolved goals")
-    {
-        " Complete the remaining proof goal(s) in `Proof.lean` (or run `cargo anneal skill \
-         --example` for a worked `Proof.lean` template)."
-    } else {
-        ""
-    };
-    Some(format!("{first}{extra}.{tail}"))
 }
 
 #[cfg(test)]
@@ -920,5 +1426,346 @@ mod tests {
             hint_for_failure("tool_failed", "sandbox", "refusing symlinked toolchain dir"),
             None
         );
+    }
+
+    #[test]
+    fn diagnostic_codes_are_distinct_and_drop_glue_has_no_alpha_md() {
+        let mapped: Vec<_> = super::DiagnosticCode::VARIANTS.iter().map(|c| c.as_str()).collect();
+        assert_eq!(mapped.as_slice(), super::DiagnosticCode::ALL);
+        let distinct: std::collections::BTreeSet<_> = mapped.into_iter().collect();
+        assert_eq!(distinct.len(), super::DiagnosticCode::ALL.len());
+        assert!(!super::DROP_GLUE_HINT.contains(&format!("{}md", "alpha.")));
+    }
+
+    #[test]
+    fn classifies_lean_tactic_kernel_prelude_utf8_and_error_floods() {
+        use super::{DiagnosticCode, classify_and_hint};
+
+        // 1. Timeout precedence at MAX_CHILD_TIMEOUT_SECS remains None despite
+        // every spoofed trigger.
+        let at_max_spoof = format!(
+            "sandboxed child exceeded wall-clock timeout of {}s; partial output:\n\
+             {{\"severity\":\"error\",\"data\":\"(kernel) deep recursion\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{{\"line\":4,\"column\":10}}}}\n\
+             {{\"severity\":\"error\",\"data\":\"expected token\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{{\"line\":4,\"column\":33}}}}",
+            crate::verify::MAX_CHILD_TIMEOUT_SECS
+        );
+        let timeout_src = &[("Proof.lean", "prelude\ndef f (x : Nat) := x % 16\n")];
+        let max_cls =
+            classify_and_hint("tool_failed", "sandbox-timeout", None, &at_max_spoof, timeout_src);
+        assert_eq!(max_cls.code, DiagnosticCode::SandboxTimeout);
+        assert_eq!(max_cls.hint, None);
+
+        // 2. Non-max timeout suggests `--export-lean-lib`, `ci/anneal-lsp`, and
+        // `proof-scaling`.
+        let short_to = classify_and_hint(
+            "tool_failed",
+            "sandbox-timeout",
+            None,
+            "sandboxed child exceeded wall-clock timeout of 3s; no partial output captured",
+            &[],
+        );
+        assert_eq!(short_to.code, DiagnosticCode::SandboxTimeout);
+        let to_hint = short_to.hint.unwrap();
+        assert!(
+            to_hint.contains("--export-lean-lib")
+                && to_hint.contains("ci/anneal-lsp")
+                && to_hint.contains("proof-scaling"),
+            "{to_hint}"
+        );
+
+        // 3. 200 warnings + 70 KiB message before kernel deep recursion error
+        // still classifies cleanly.
+        let mut flood = String::from("Lean exited Some(1): stdout:\n");
+        for i in 1..=200 {
+            flood.push_str(&format!(
+                "{{\"severity\":\"warning\",\"kind\":\"hasSorry\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{{\"line\":{i},\"column\":1}},\"data\":\"warning {i}\"}}\n"
+            ));
+        }
+        let giant_goal = "x".repeat(70 * 1024);
+        flood.push_str(&format!(
+            "{{\"severity\":\"warning\",\"kind\":\"info\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{{\"line\":201,\"column\":1}},\"data\":\"{giant_goal}\"}}\n"
+        ));
+        flood.push_str(
+            "{\"severity\":\"error\",\"kind\":\"[anonymous]\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":220,\"column\":4},\"data\":\"(kernel) deep recursion detected at Int.subNatNat\"}\nstderr:\n",
+        );
+        let kcls = classify_and_hint("tool_failed", "audit", None, &flood, &[]);
+        assert_eq!(kcls.code, DiagnosticCode::LeanKernelDeepRecursion);
+        let kh = kcls.hint.unwrap();
+        assert!(
+            kh.contains("Anneal.MirWp.Scalars")
+                && kh.contains("maxRecDepth")
+                && !kh.contains("use `set_option maxRecDepth"),
+            "{kh}"
+        );
+
+        // 4. Priority 4 (runtime.maxHeartbeats) & Priority 5
+        // (nested.runtime.maxRecDepth).
+        let rec_detail = "{\"severity\":\"error\",\"kind\":\"nested.runtime.maxRecDepth\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":80,\"column\":2},\"data\":\"maximum recursion depth has been reached\"}";
+        let rcls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            Some("recursion_depth_exceeded"),
+            rec_detail,
+            &[],
+        );
+        assert_eq!(rcls.code, DiagnosticCode::LeanMaxRecDepth);
+        let rh = rcls.hint.unwrap();
+        assert!(rh.contains("Anneal.MirWp.Execution") && rh.contains("initLocalsLoop"), "{rh}");
+
+        let hb_detail = "{\"severity\":\"error\",\"kind\":\"runtime.maxHeartbeats\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":90,\"column\":2},\"data\":\"deterministic timeout\"}";
+        let hcls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            Some("heartbeat_limit_exceeded"),
+            hb_detail,
+            &[],
+        );
+        assert_eq!(hcls.code, DiagnosticCode::LeanMaxHeartbeats);
+
+        // 5. Priority 6 prelude `%`, `/`, `==` + Unicode codepoint column
+        // safety (BMP + astral, zero panic).
+        let mod_src = "prelude\nimport Init.Prelude\n\ndef bad (α : Nat) : Nat := α % 16\n";
+        let mod_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":4,\"column\":29},\"data\":\"expected token\"}";
+        let pcls =
+            classify_and_hint("proof_failed", "audit", None, mod_err, &[("Proof.lean", mod_src)]);
+        assert_eq!(pcls.code, DiagnosticCode::LeanRestrictedFoundation);
+        assert!(pcls.hint.unwrap().contains("Nat.mod"));
+
+        let astral_src = "prelude\ndef 🚀_ok (α : Nat) := α == 0\n";
+        let char_col = astral_src.lines().nth(1).unwrap().find("==").unwrap();
+        let char_idx = astral_src.lines().nth(1).unwrap()[..char_col].chars().count();
+        let astral_err = format!(
+            "{{\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{{\"line\":2,\"column\":{char_idx}}},\"data\":\"expected token\"}}"
+        );
+        let acls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            &astral_err,
+            &[("Proof.lean", astral_src)],
+        );
+        assert_eq!(acls.code, DiagnosticCode::LeanRestrictedFoundation);
+
+        // Unrelated syntax "expected token" on normal identifier must NOT
+        // trigger prelude-operator.
+        let normal_src = "prelude\ndef bad := foo\n";
+        let normal_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":2,\"column\":11},\"data\":\"expected token\"}";
+        let ucls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            normal_err,
+            &[("Proof.lean", normal_src)],
+        );
+        assert_eq!(ucls.code, DiagnosticCode::LeanCompileOther);
+
+        // Leading block comments + `module` header must still detect
+        // `prelude` restricted operators.
+        let commented_src =
+            "/- nested /- comment -/ -/\nmodule\nprelude\ndef f (α : Nat) := α / 2\n";
+        let commented_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":4,\"column\":21},\"data\":\"expected token\"}";
+        let ccls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            commented_err,
+            &[("Proof.lean", commented_src)],
+        );
+        assert_eq!(ccls.code, DiagnosticCode::LeanRestrictedFoundation);
+
+        // Basename collision across directories must NOT cross-match.
+        // Decoy `Spec/Helpers.lean` actually has `prelude` + `%` at (2, 21),
+        // while failing `Proof/Helpers.lean` does not.
+        let spec_src = "prelude\ndef f (n : Nat) := n % 2\n";
+        let proof_src = "import Init.Prelude\ndef f (n : Nat) := 0\n";
+        let path_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/Proof/Helpers.lean\",\"pos\":{\"line\":2,\"column\":21},\"data\":\"expected token\"}";
+        let ncls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            path_err,
+            &[("Spec/Helpers.lean", spec_src), ("Proof/Helpers.lean", proof_src)],
+        );
+        assert_eq!(ncls.code, DiagnosticCode::LeanCompileOther);
+
+        // Leaf-only staged `/work/in/Helpers.lean` with ambiguous colliding
+        // sources must refuse basename fallback rather than cross-matching.
+        let leaf_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/in/Helpers.lean\",\"pos\":{\"line\":2,\"column\":21},\"data\":\"expected token\"}";
+        let ambig_cls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            leaf_err,
+            &[("Spec/Helpers.lean", spec_src), ("Proof/Helpers.lean", proof_src)],
+        );
+        assert_eq!(ambig_cls.code, DiagnosticCode::LeanCompileOther);
+
+        // When scoped to the failing module (as verify.rs does from
+        // `compile-Spec.Helpers`), `/work/in/Helpers.lean` matches cleanly.
+        let scoped_cls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            leaf_err,
+            &[("Spec/Helpers.lean", spec_src)],
+        );
+        assert_eq!(scoped_cls.code, DiagnosticCode::LeanRestrictedFoundation);
+
+        // Single-line `module prelude` header, `maxHeartbeats` > `maxRecDepth`
+        // precedence, malformed timeout rejection, and Lean diag precedence
+        // over `result.json` size-cap substrings.
+        let mod_prelude_src = "module prelude\ndef g (x : Nat) := x / 2\n";
+        let mod_prelude_err = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":2,\"column\":21},\"data\":\"expected token\"}";
+        let mp_cls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            mod_prelude_err,
+            &[("Proof.lean", mod_prelude_src)],
+        );
+        assert_eq!(mp_cls.code, DiagnosticCode::LeanRestrictedFoundation);
+
+        let both_limits = "{\"severity\":\"error\",\"kind\":\"runtime.maxRecDepth\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":1,\"column\":1},\"data\":\"rec\"}\n\
+                           {\"severity\":\"error\",\"kind\":\"runtime.maxHeartbeats\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":2,\"column\":1},\"data\":\"hb\"}";
+        let lim_cls = classify_and_hint("proof_failed", "audit", None, both_limits, &[]);
+        assert_eq!(lim_cls.code, DiagnosticCode::LeanMaxHeartbeats);
+
+        let fake_timeout = "sandboxed child exceeded wall-clock timeout of 1e3s";
+        let ft_cls = classify_and_hint("tool_failed", "audit", None, fake_timeout, &[]);
+        assert_ne!(ft_cls.code, DiagnosticCode::SandboxTimeout);
+
+        let lean_plus_cap = "{\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":3,\"column\":1},\"data\":\"result.json exceeds size cap\"}";
+        let lpc_cls = classify_and_hint("proof_failed", "audit", None, lean_plus_cap, &[]);
+        assert_eq!(lpc_cls.code, DiagnosticCode::LeanCompileOther);
+
+        // 6. Priority 7 (motive) and Priority 8 (dsimp zetaHave).
+        let mot = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            "{\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":10,\"column\":2},\"data\":\"tactic 'rewrite' failed, motive is not type correct\"}",
+            &[],
+        );
+        assert_eq!(mot.code, DiagnosticCode::LeanRewriteMotiveInvalid);
+        assert!(mot.hint.unwrap().contains("ite_bool_true"));
+
+        let dsimp = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            "{\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":12,\"column\":2},\"data\":\"`dsimp` made no progress\"}",
+            &[],
+        );
+        assert_eq!(dsimp.code, DiagnosticCode::LeanDsimpNoProgress);
+        assert!(dsimp.hint.unwrap().contains("zetaHave"));
+
+        let not_let = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            "{\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":6,\"column\":9},\"data\":\"Invalid argument: Variable `y` is not a proposition or let-declaration\"}",
+            &[],
+        );
+        assert_eq!(not_let.code, DiagnosticCode::LeanDsimpNoProgress);
+    }
+
+    #[test]
+    fn guards_audit_policy_rules_against_lean_json_and_classifies_all_policy_rejections() {
+        use super::{DiagnosticCode, classify_and_hint};
+
+        // 1. Lean `cannot import non-module` error and warning+error payloads
+        //    containing policy substrings must not trigger Priority-2
+        //    `AuditPolicyViolation` or shadow Lean compiler diagnostics.
+        let module_err = "Lean exited Some(1): stdout:\n\
+            {\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":2,\"column\":0},\
+            \"data\":\"cannot import non-`module` Helper from `module`\"}\nstderr:\n";
+        let mcls = classify_and_hint("proof_failed", "audit", None, module_err, &[]);
+        assert_eq!(mcls.code, DiagnosticCode::LeanCompileOther);
+        assert!(!mcls.hint.as_deref().unwrap_or("").contains("Specification modules"), "{mcls:?}");
+
+        let warning_spoof = "Lean exited Some(1): stdout:\n\
+            {\"severity\":\"warning\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":1,\"column\":0},\
+            \"data\":\"cannot import Lean.Parser.Term.sorry Lean.Parser.Tactic.tacticSorry \
+            policy:unapproved axiom sorryAx policy:target theorem type differs from Expected\"}\n\
+            {\"severity\":\"error\",\"kind\":\"runtime.maxHeartbeats\",\"fileName\":\"/work/in/Proof.lean\",\
+            \"pos\":{\"line\":5,\"column\":2},\"data\":\"deterministic timeout\"}\nstderr:\n";
+        let wcls = classify_and_hint(
+            "proof_failed",
+            "audit",
+            Some("heartbeat_limit_exceeded"),
+            warning_spoof,
+            &[],
+        );
+        assert_eq!(wcls.code, DiagnosticCode::LeanMaxHeartbeats);
+
+        let non_json_lean = classify_and_hint(
+            "proof_failed",
+            "audit",
+            None,
+            "Lean exited with status 1: stdout:\n\nstderr:\nfatal error\n",
+            &[],
+        );
+        assert_eq!(non_json_lean.code, DiagnosticCode::LeanCompileOther);
+
+        let sig_lean = classify_and_hint(
+            "tool_failed",
+            "audit",
+            None,
+            "Lean terminated by signal 9: stderr:\nkilled\n",
+            &[],
+        );
+        assert_eq!(sig_lean.code, DiagnosticCode::LeanCompileOther);
+
+        // Positive control for `Spec cannot import ...` vs non-Spec
+        // `tool_failed`.
+        for spec_imp in ["Spec cannot import Anneal.MirWp", "Spec.Sub cannot import Anneal.BitVec"]
+        {
+            let sc = classify_and_hint("proof_failed", "audit", None, spec_imp, &[]);
+            assert_eq!(sc.code, DiagnosticCode::AuditPolicyViolation, "{spec_imp}");
+            assert!(sc.hint.unwrap().contains("Specification modules (`Spec`)"));
+        }
+        let vetted_imp = classify_and_hint(
+            "tool_failed",
+            "audit",
+            None,
+            "vetted model module Trusted.M cannot import candidate:mir module Trusted.C",
+            &[],
+        );
+        assert_eq!(vetted_imp.code, DiagnosticCode::OperationalOther);
+
+        // 2. All `policy:` and exit-1 `proof_failed` policy/comparator
+        //    rejections classify as `AuditPolicyViolation` rather than
+        //    `OperationalOther`.
+        for policy_msg in [
+            "policy:unapproved axiom Proof.CustomAx",
+            "policy:unapproved axiom Lean.ofReduceBool",
+            "policy:unchecked compiler override on logical dependency Foo",
+            "policy:authored compiler replacement Foo",
+            "policy:target module Proof declares unsafe constant bad",
+            "policy:target root must be a theorem",
+            "policy:target authority violation Spec.claim",
+            "policy:disallowed sysroot import Lean.Elab",
+            "policy:meta import Init is unsupported in Spec",
+            "policy:header parser error in Proof",
+            "policy:missing explicit `prelude` in module header",
+            "policy:cannot open System.Platform without explicit allowed items",
+            "nanoda_bin rejected proof export (exit Some(1)): bad term",
+            "con-ron rejected proof export (exit Some(1)): kernel rejected export",
+            "Proof cannot import Extra",
+            "import modifiers are unsupported in Proof",
+        ] {
+            let pcls = classify_and_hint("proof_failed", "audit", None, policy_msg, &[]);
+            assert_eq!(pcls.code, DiagnosticCode::AuditPolicyViolation, "{policy_msg}");
+        }
+
+        // Non-Lean `tool_failed` infrastructure errors stay `OperationalOther`.
+        let op = classify_and_hint(
+            "tool_failed",
+            "audit",
+            None,
+            "missing audit.subjectClosure metadata",
+            &[],
+        );
+        assert_eq!(op.code, DiagnosticCode::OperationalOther);
     }
 }

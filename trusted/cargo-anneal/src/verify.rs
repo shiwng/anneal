@@ -2498,6 +2498,7 @@ struct Error {
     suppress_retention: bool,
     suppress_receipt_out: bool,
     suppress_timing_sidecar: bool,
+    authored_sources: Box<[(String, String)]>,
 }
 
 impl Error {
@@ -2508,6 +2509,11 @@ impl Error {
 
     fn with_reason(mut self, reason: Option<String>) -> Self {
         self.reason = reason;
+        self
+    }
+
+    fn with_authored_sources(mut self, sources: Vec<(String, String)>) -> Self {
+        self.authored_sources = sources.into_boxed_slice();
         self
     }
 
@@ -2539,6 +2545,7 @@ fn error(status: &'static str, phase: &'static str, detail: impl ToString) -> Er
         suppress_retention: false,
         suppress_receipt_out: false,
         suppress_timing_sidecar: false,
+        authored_sources: Box::default(),
     }
 }
 
@@ -7195,7 +7202,15 @@ fn run_inner<Out: std::io::Write + Send, ErrOut: std::io::Write + Send>(
             ));
         }
         let module_count = res.map_err(|e| {
-            handle_failed_target_audit(&checker, work, args.export_lean_lib, sandbox_label, e)
+            let raw_phase = e.phase.clone();
+            let mapped =
+                handle_failed_target_audit(&checker, work, args.export_lean_lib, sandbox_label, e);
+            let sources = if matches!(mapped.phase, "sandbox" | "sandbox-timeout") {
+                Vec::new()
+            } else {
+                collect_authored_sources(&audit_request.modules, Some(raw_phase.as_str()))
+            };
+            mapped.with_authored_sources(sources)
         })?;
         TargetAuditDispatch::FastCheck { module_count }
     } else {
@@ -7224,7 +7239,8 @@ fn run_inner<Out: std::io::Write + Send, ErrOut: std::io::Write + Send>(
             ));
         }
         let audit = res.map_err(|e| {
-            classify_target_audit_error(
+            let raw_phase = e.phase.clone();
+            let mapped = classify_target_audit_error(
                 &checker,
                 work,
                 args.export_lean_lib,
@@ -7232,7 +7248,13 @@ fn run_inner<Out: std::io::Write + Send, ErrOut: std::io::Write + Send>(
                 is_envelope_request,
                 args.allow_unpinned_lean,
                 e,
-            )
+            );
+            let sources = if matches!(mapped.phase, "sandbox" | "sandbox-timeout") {
+                Vec::new()
+            } else {
+                collect_authored_sources(&audit_request.modules, Some(raw_phase.as_str()))
+            };
+            mapped.with_authored_sources(sources)
         })?;
         TargetAuditDispatch::Full(audit)
     };
@@ -8288,6 +8310,34 @@ fn classify_target_audit_error(
     handle_failed_target_audit(checker, work, export_lean_lib, sandbox_label, err)
 }
 
+fn is_lean_compile_failure(err: &crate::Failure) -> bool {
+    err.phase.starts_with("compile-") && err.phase != "compile-inspector"
+}
+
+fn collect_authored_sources(
+    mods: &[TargetModule],
+    failing_phase: Option<&str>,
+) -> Vec<(String, String)> {
+    let failing_mod = failing_phase
+        .and_then(|p| p.strip_prefix("compile-"))
+        .filter(|m| !m.is_empty() && *m != "inspector");
+    let scoped_to_failing = failing_mod.is_some_and(|fm| mods.iter().any(|m| m.module == fm));
+    mods.iter()
+        .filter(|m| {
+            matches!(m.role, TargetRole::Specification | TargetRole::Proof)
+                && !m.module.starts_with("Anneal.")
+                && !m.module.starts_with("Trusted.")
+                && (!scoped_to_failing || failing_mod == Some(m.module.as_str()))
+        })
+        .filter_map(|m| {
+            let contents =
+                crate::sys_util::SafeFs::read_regular_string_capped(&m.source, 1_048_576, "audit")
+                    .ok()?;
+            Some((format!("{}.lean", m.module.replace('.', "/")), contents))
+        })
+        .collect()
+}
+
 fn handle_failed_target_audit(
     checker: &Checker,
     work: &Path,
@@ -8295,16 +8345,28 @@ fn handle_failed_target_audit(
     sandbox_label: Option<&'static str>,
     err: crate::Failure,
 ) -> Error {
-    if export_lean_lib
-        && err.code == 1
-        && let Err(export_err) = checker.export_target_oleans_gated(&work.join("lean-lib"), false)
-    {
-        return error("tool_failed", "export-lean-lib", export_err.message)
-            .with_sandbox(sandbox_label);
+    if export_lean_lib {
+        if err.code == 1 {
+            if let Err(export_err) =
+                checker.export_target_oleans_gated(&work.join("lean-lib"), false)
+            {
+                return error("tool_failed", "export-lean-lib", export_err.message)
+                    .with_sandbox(sandbox_label);
+            }
+        } else if (err.phase == "sandbox-timeout" || is_lean_compile_failure(&err))
+            && !checker.olean_ledger_is_empty()
+        {
+            // Best-effort non-proof export on sandbox timeout or module compile
+            // failure without masking the primary failure or widening to
+            // `target-audit` / inspector rejections.
+            let _ = checker.export_target_oleans_gated(&work.join("lean-lib"), false);
+        }
     }
     let reason = if err.code == 1 { err.reason.clone() } else { None };
     let (phase, detail) = if err.code != 1 && err.phase == "sandbox" {
         ("sandbox", err.message)
+    } else if err.phase == "sandbox-timeout" {
+        ("sandbox-timeout", err.to_string())
     } else {
         ("audit", err.to_string())
     };
@@ -8366,9 +8428,15 @@ fn emit_failure_with_code<Out: std::io::Write, ErrOut: std::io::Write>(
     let mut final_detail = detail.to_owned();
     let mut final_code = code;
     let mut receipt_display: Option<&str> = None;
-    let mut hint = diagnostics::hint_for_failure(final_status, final_phase, &final_detail);
     let effective_reason =
         if final_status == "proof_failed" && final_phase == "audit" { reason } else { None };
+    let mut classification = diagnostics::classify_and_hint(
+        final_status,
+        final_phase,
+        effective_reason,
+        &final_detail,
+        &[],
+    );
 
     let mut serialized = serde_json::to_string(&FailureReceipt {
         schema_version: RECEIPT_SCHEMA_VERSION,
@@ -8378,7 +8446,7 @@ fn emit_failure_with_code<Out: std::io::Write, ErrOut: std::io::Write>(
         phase: final_phase,
         reason: effective_reason,
         detail: &final_detail,
-        hint: hint.as_deref(),
+        hint: classification.hint.as_deref(),
         artifacts,
     })
     .expect("serializable failure receipt");
@@ -8394,7 +8462,13 @@ fn emit_failure_with_code<Out: std::io::Write, ErrOut: std::io::Write>(
                 final_phase = "receipt-out";
                 final_detail = format!("{final_detail}; {ro_err}");
                 final_code = 2;
-                hint = diagnostics::hint_for_failure(final_status, final_phase, &final_detail);
+                classification = diagnostics::classify_and_hint(
+                    final_status,
+                    final_phase,
+                    None,
+                    &final_detail,
+                    &[],
+                );
                 serialized = serde_json::to_string(&FailureReceipt {
                     schema_version: RECEIPT_SCHEMA_VERSION,
                     taint_reasons,
@@ -8403,7 +8477,7 @@ fn emit_failure_with_code<Out: std::io::Write, ErrOut: std::io::Write>(
                     phase: final_phase,
                     reason: None,
                     detail: &final_detail,
-                    hint: hint.as_deref(),
+                    hint: classification.hint.as_deref(),
                     artifacts,
                 })
                 .expect("serializable failure receipt");
@@ -8419,8 +8493,9 @@ fn emit_failure_with_code<Out: std::io::Write, ErrOut: std::io::Write>(
                 elaboration_sandbox,
                 status: final_status,
                 phase: final_phase,
+                diagnostic_code: Some(classification.code.as_str()),
                 detail: &final_detail,
-                hint: hint.as_deref(),
+                hint: classification.hint.as_deref(),
                 artifacts: artifacts.flatten(),
                 exit_code: final_code,
             },
@@ -9015,8 +9090,20 @@ fn execute_single_unit_with_guard<Out: std::io::Write + Send, ErrOut: std::io::W
             } else {
                 timing_sidecar_out.as_ref()
             };
-            let hint =
-                diagnostics::hint_for_failure(failure.status, failure.phase, &failure.detail);
+            let source_refs: Vec<(&str, &str)> =
+                failure.authored_sources.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let effective_reason = if failure.status == "proof_failed" && failure.phase == "audit" {
+                failure.reason.as_deref()
+            } else {
+                None
+            };
+            let classification = diagnostics::classify_and_hint(
+                failure.status,
+                failure.phase,
+                effective_reason,
+                &failure.detail,
+                &source_refs,
+            );
             let receipt_artifacts =
                 if failure.suppress_retention { unretained_artifacts } else { Some(artifacts) };
             let serialized = serde_json::to_string(&FailureReceipt {
@@ -9025,9 +9112,9 @@ fn execute_single_unit_with_guard<Out: std::io::Write + Send, ErrOut: std::io::W
                 elaboration_sandbox: failure.elaboration_sandbox,
                 status: failure.status,
                 phase: failure.phase,
-                reason: failure.reason.as_deref(),
+                reason: effective_reason,
                 detail: &failure.detail,
-                hint: hint.as_deref(),
+                hint: classification.hint.as_deref(),
                 artifacts: receipt_artifacts,
             })
             .expect("serializable failure receipt");
@@ -9207,8 +9294,9 @@ fn execute_single_unit_with_guard<Out: std::io::Write + Send, ErrOut: std::io::W
                         elaboration_sandbox: failure.elaboration_sandbox,
                         status: failure.status,
                         phase: failure.phase,
+                        diagnostic_code: Some(classification.code.as_str()),
                         detail: &failure.detail,
-                        hint: hint.as_deref(),
+                        hint: classification.hint.as_deref(),
                         artifacts: retained,
                         exit_code: code,
                     },
@@ -12204,9 +12292,15 @@ mod tests {
                      (Trusted.MirSemantics.Crate.mk Captured.program Spec.specs)\n",
                 ),
                 (
-                    "Proof",
+                    "ProofHelper",
                     TargetRole::Proof,
                     "prelude\nimport Expected\n\
+                     theorem ProofHelper.ok : True := True.intro\n",
+                ),
+                (
+                    "Proof",
+                    TargetRole::Proof,
+                    "prelude\nimport Expected\nimport ProofHelper\n\
                      theorem Proof.verify : Expected.claim := True.intro\n",
                 ),
             ];
@@ -12246,7 +12340,12 @@ mod tests {
             assert_eq!(run_err.code, 1, "expected policy failure, got: {run_err}");
 
             let promoted_spec = checker_ledger.stage().join("lib/Spec.olean");
+            let promoted_helper = checker_ledger.stage().join("lib/ProofHelper.olean");
             assert!(promoted_spec.is_file(), "expected Spec.olean after {run_err}");
+            assert!(
+                promoted_helper.is_file(),
+                "expected ledgered authored ProofHelper.olean after {run_err}"
+            );
 
             let work_ok = tempfile::tempdir().unwrap();
             let clean_err = handle_failed_target_audit(
@@ -12260,7 +12359,64 @@ mod tests {
             assert_eq!(clean_err.phase, "audit");
             assert_eq!(failure_exit_code(clean_err.status), 1);
             assert!(work_ok.path().join("lean-lib/Spec.olean").is_file());
+            assert!(!work_ok.path().join("lean-lib/ProofHelper.olean").exists());
             assert!(!work_ok.path().join("lean-lib/Proof.olean").exists());
+
+            // Timeout and non-proof Lean compile errors still export
+            // ledgered non-proof dependencies best-effort without overwriting
+            // `sandbox-timeout` phase, while gating ledgered `ProofHelper`.
+            let work_timeout = tempfile::tempdir().unwrap();
+            let to_err = handle_failed_target_audit(
+                &checker_ledger,
+                work_timeout.path(),
+                true,
+                Some("linux_bwrap"),
+                crate::Failure::operational(
+                    "sandbox-timeout",
+                    "sandboxed child exceeded wall-clock timeout of 3s; no partial output captured",
+                ),
+            );
+            assert_eq!(to_err.status, "tool_failed");
+            assert_eq!(to_err.phase, "sandbox-timeout");
+            assert!(work_timeout.path().join("lean-lib/Spec.olean").is_file());
+            assert!(!work_timeout.path().join("lean-lib/ProofHelper.olean").exists());
+            assert!(!work_timeout.path().join("lean-lib/Proof.olean").exists());
+
+            let work_compile_tool = tempfile::tempdir().unwrap();
+            let comp_err = handle_failed_target_audit(
+                &checker_ledger,
+                work_compile_tool.path(),
+                true,
+                Some("linux_bwrap"),
+                crate::Failure::operational("compile-Proof", "Lean exited Some(101)"),
+            );
+            assert_eq!(comp_err.status, "tool_failed");
+            assert_eq!(comp_err.phase, "audit");
+            assert!(work_compile_tool.path().join("lean-lib/Spec.olean").is_file());
+            assert!(!work_compile_tool.path().join("lean-lib/ProofHelper.olean").exists());
+            assert!(!work_compile_tool.path().join("lean-lib/Proof.olean").exists());
+
+            // Non-compile Lean exits (kernel-replay target-audit rejections
+            // and inspector exits) must NOT trigger `--export-lean-lib`.
+            for bad_fail in [
+                crate::Failure::operational(
+                    "target-audit",
+                    "Lean exited Some(2): kernel replay rejected target dependency",
+                ),
+                crate::Failure::operational("compile-inspector", "Lean exited Some(101)"),
+            ] {
+                let work_no_export = tempfile::tempdir().unwrap();
+                let res_err = handle_failed_target_audit(
+                    &checker_ledger,
+                    work_no_export.path(),
+                    true,
+                    Some("linux_bwrap"),
+                    bad_fail,
+                );
+                assert_eq!(res_err.status, "tool_failed");
+                assert_eq!(res_err.phase, "audit");
+                assert!(!work_no_export.path().join("lean-lib").exists());
+            }
 
             #[cfg(unix)]
             {
@@ -12268,6 +12424,23 @@ mod tests {
                 fs::set_permissions(&promoted_spec, fs::Permissions::from_mode(0o600)).unwrap();
             }
             fs::write(&promoted_spec, b"tampered-spec-olean").unwrap();
+
+            // Best-effort export on timeout must never mask the primary
+            // `sandbox-timeout` error even when export validation fails.
+            let work_to_masked = tempfile::tempdir().unwrap();
+            let to_tampered = handle_failed_target_audit(
+                &checker_ledger,
+                work_to_masked.path(),
+                true,
+                Some("linux_bwrap"),
+                crate::Failure::operational(
+                    "sandbox-timeout",
+                    "sandboxed child exceeded wall-clock timeout of 3s; no partial output captured",
+                ),
+            );
+            assert_eq!(to_tampered.status, "tool_failed");
+            assert_eq!(to_tampered.phase, "sandbox-timeout");
+            assert!(!work_to_masked.path().join("lean-lib").exists());
 
             let work_ledger = tempfile::tempdir().unwrap();
             let ledger_err = handle_failed_target_audit(
@@ -12290,6 +12463,98 @@ mod tests {
                 "tool_failed ledger mismatch must not leave a partial lean-lib"
             );
         }
+    }
+
+    #[test]
+    fn timeout_and_compile_export_gate_out_unledgered_oleans_and_scope_authored_sources() {
+        let checkout = tempfile::tempdir().unwrap();
+        let checker =
+            Checker::new_with_env(checkout.path(), Some(Path::new("/bin/sh")), []).unwrap();
+        assert!(checker.olean_ledger_is_empty());
+        let stage_lib = checker.stage().join("lib");
+        fs::create_dir_all(&stage_lib).unwrap();
+
+        fs::write(stage_lib.join("Spec.olean"), b"unledgered-spec-olean").unwrap();
+        fs::write(stage_lib.join("ProofHelper.olean"), b"unledgered-proof-helper-olean").unwrap();
+
+        for (failure, expected_phase) in [
+            (
+                crate::Failure::operational(
+                    "sandbox-timeout",
+                    "sandboxed child exceeded wall-clock timeout of 3s; no partial output captured",
+                ),
+                "sandbox-timeout",
+            ),
+            (crate::Failure::operational("compile-Proof", "Lean exited Some(101)"), "audit"),
+        ] {
+            let work = tempfile::tempdir().unwrap();
+            let err = handle_failed_target_audit(
+                &checker,
+                work.path(),
+                true,
+                Some("linux_bwrap"),
+                failure,
+            );
+            assert_eq!(err.status, "tool_failed");
+            assert_eq!(err.phase, expected_phase);
+            assert!(
+                !work.path().join("lean-lib").exists(),
+                "unledgered .olean artifacts must not export when olean_ledger is empty"
+            );
+        }
+
+        // `compile-<module>` scoping keeps colliding `/work/in/<leaf>.lean`
+        // submodules isolated so `Proof.Helpers` never matches `Spec.Helpers`.
+        let dir = tempfile::tempdir().unwrap();
+        let spec_h = dir.path().join("SpecHelpers.lean");
+        let proof_h = dir.path().join("ProofHelpers.lean");
+        fs::write(&spec_h, "prelude\ndef f (n : Nat) := n % 2\n").unwrap();
+        fs::write(&proof_h, "import Init.Prelude\ndef f (n : Nat) := 0\n").unwrap();
+        let mods = [
+            TargetModule {
+                module: "Spec.Helpers".to_owned(),
+                source: spec_h,
+                expected_sha256: "0".repeat(64),
+                role: TargetRole::Specification,
+            },
+            TargetModule {
+                module: "Proof.Helpers".to_owned(),
+                source: proof_h,
+                expected_sha256: "0".repeat(64),
+                role: TargetRole::Proof,
+            },
+        ];
+        let leaf_detail = "{\"severity\":\"error\",\"kind\":\"Lean.Parser.Error\",\
+            \"fileName\":\"/work/in/Helpers.lean\",\"pos\":{\"line\":2,\"column\":21},\
+            \"data\":\"expected token\"}";
+        let proof_srcs = collect_authored_sources(&mods, Some("compile-Proof.Helpers"));
+        let proof_refs: Vec<(&str, &str)> =
+            proof_srcs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            crate::diagnostics::classify_and_hint(
+                "proof_failed",
+                "audit",
+                None,
+                leaf_detail,
+                &proof_refs,
+            )
+            .code,
+            crate::diagnostics::DiagnosticCode::LeanCompileOther
+        );
+        let spec_srcs = collect_authored_sources(&mods, Some("compile-Spec.Helpers"));
+        let spec_refs: Vec<(&str, &str)> =
+            spec_srcs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            crate::diagnostics::classify_and_hint(
+                "proof_failed",
+                "audit",
+                None,
+                leaf_detail,
+                &spec_refs,
+            )
+            .code,
+            crate::diagnostics::DiagnosticCode::LeanRestrictedFoundation
+        );
     }
 
     #[test]

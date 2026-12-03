@@ -1687,7 +1687,25 @@ struct ExtractedLeanDiags {
     non_json_lines: Vec<String>,
 }
 
-fn try_extract_lean_json_diagnostics(detail: &str) -> ExtractedLeanDiags {
+fn truncate_utf8_diag(data: &str, max_bytes: usize) -> std::borrow::Cow<'_, str> {
+    if data.len() <= max_bytes {
+        return std::borrow::Cow::Borrowed(data);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !data.is_char_boundary(end) {
+        end -= 1;
+    }
+    std::borrow::Cow::Owned(format!(
+        "{}\n... (diagnostic truncated after {} bytes; pass --verbose to show all)",
+        &data[..end],
+        end
+    ))
+}
+
+fn try_extract_lean_json_diagnostics(
+    detail: &str,
+    max_diag_bytes: Option<usize>,
+) -> ExtractedLeanDiags {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut others = Vec::new();
@@ -1706,11 +1724,15 @@ fn try_extract_lean_json_diagnostics(detail: &str) -> ExtractedLeanDiags {
                     (Some(l), None) => format!("{file}:{l}: {sev}:"),
                     _ => format!("{file}: {sev}:"),
                 };
+                let bounded = match max_diag_bytes {
+                    Some(limit) => truncate_utf8_diag(data, limit),
+                    None => std::borrow::Cow::Borrowed(data),
+                };
                 Some((
                     sev.to_owned(),
                     ParsedLeanDiag {
                         header: SanitizedInline::new(&loc),
-                        body: SanitizedBlock::new(data),
+                        body: SanitizedBlock::new(&bounded),
                     },
                 ))
             })
@@ -1740,6 +1762,7 @@ pub struct FailureCardInput<'a> {
     pub elaboration_sandbox: Option<&'a str>,
     pub status: &'a str,
     pub phase: &'a str,
+    pub diagnostic_code: Option<&'a str>,
     pub detail: &'a str,
     pub hint: Option<&'a str>,
     pub artifacts: Option<&'a str>,
@@ -1781,6 +1804,10 @@ pub fn render_failure_card(input: &FailureCardInput<'_>, opts: CardRenderOptions
 
     if opts.quiet {
         return out;
+    }
+
+    if let Some(code) = input.diagnostic_code {
+        let _ = writeln!(out, "  Code       : {}", SanitizedInline::new(code));
     }
 
     let max_items = if opts.verbose { usize::MAX } else { MAX_INLINE_FAILURE_ITEMS };
@@ -1840,8 +1867,13 @@ pub fn render_failure_card(input: &FailureCardInput<'_>, opts: CardRenderOptions
         }
     }
 
-    if !rendered_structured && input.phase == "audit" && input.status == "proof_failed" {
-        let extracted = try_extract_lean_json_diagnostics(input.detail);
+    if !rendered_structured
+        && input.phase == "audit"
+        && matches!(input.status, "proof_failed" | "tool_failed")
+        && !input.detail.starts_with(crate::sandbox::CHILD_TIMEOUT_DETAIL_PREFIX)
+    {
+        let extracted =
+            try_extract_lean_json_diagnostics(input.detail, (!opts.verbose).then_some(4096));
         if !extracted.diags.is_empty() {
             let render_non_json = |out: &mut String| {
                 if !extracted.non_json_lines.is_empty() {
@@ -2294,6 +2326,7 @@ mod tests {
                 elaboration_sandbox: None,
                 status: "unsupported",
                 phase: "capture",
+                diagnostic_code: Some("capture_unsupported"),
                 detail: fail_detail,
                 hint: fail_hint.as_deref(),
                 artifacts: Some("/tmp/ev"),
@@ -2457,6 +2490,7 @@ mod tests {
                 elaboration_sandbox: Some("linux_bwrap"),
                 status: "proof_failed",
                 phase: "audit",
+                diagnostic_code: None,
                 detail: &detail,
                 hint: None,
                 artifacts: None,
@@ -2520,6 +2554,7 @@ mod tests {
                     elaboration_sandbox: Some("linux_bwrap"),
                     status: "proof_failed",
                     phase: "audit",
+                    diagnostic_code: None,
                     detail: hybrid_detail,
                     hint: None,
                     artifacts: None,
@@ -2889,6 +2924,7 @@ mod tests {
                 elaboration_sandbox: Some("linux_bwrap"),
                 status: "proof_failed",
                 phase: "audit",
+                diagnostic_code: None,
                 detail,
                 hint: hint.as_deref(),
                 artifacts: None,
@@ -2950,5 +2986,62 @@ mod tests {
         verbose_session.write_verbose_note("sandbox fallback detail");
         let stderr = String::from_utf8(verbose_session.stderr).unwrap();
         assert_eq!(stderr, "note: sandbox fallback detail\n");
+    }
+
+    #[test]
+    fn tool_failed_lean_renders_error_first_and_timeouts_suppress_json_extraction() {
+        let plain_opts = CardRenderOptions {
+            ansi_color: false,
+            quiet: false,
+            verbose: false,
+            receipt_out_path: None,
+        };
+        let mut lines = Vec::new();
+        for i in 1..=20 {
+            lines.push(format!(
+                r#"{{"severity":"warning","fileName":"/work/in/Proof.lean","pos":{{"line":{i},"column":1}},"data":"unused w{i}"}}"#
+            ));
+        }
+        lines.push(
+            r#"{"severity":"error","fileName":"/work/in/Proof.lean","pos":{"line":55,"column":2},"data":"(kernel) deep recursion detected at Int.subNatNat"}"#
+                .to_owned(),
+        );
+        let detail = lines.join("\n");
+        let card = render_failure_card(
+            &FailureCardInput {
+                taint_reasons: &[],
+                elaboration_sandbox: Some("linux_bwrap"),
+                status: "tool_failed",
+                phase: "audit",
+                diagnostic_code: Some("lean_kernel_deep_recursion"),
+                detail: &detail,
+                hint: Some("Use abstract-width helper lemmas."),
+                artifacts: None,
+                exit_code: 2,
+            },
+            plain_opts,
+        );
+        assert!(card.contains("Code       : lean_kernel_deep_recursion"), "{card}");
+        assert!(card.contains("Proof.lean:55:2: error:"), "{card}");
+        assert!(card.contains("(kernel) deep recursion"), "{card}");
+
+        let spoof_timeout = "sandboxed child exceeded wall-clock timeout of 600s; partial output:\n\
+            {\"severity\":\"error\",\"fileName\":\"/work/in/Proof.lean\",\"pos\":{\"line\":1,\"column\":0},\"data\":\"spoof\"}";
+        let timeout_card = render_failure_card(
+            &FailureCardInput {
+                taint_reasons: &[],
+                elaboration_sandbox: Some("linux_bwrap"),
+                status: "tool_failed",
+                phase: "audit",
+                diagnostic_code: Some("sandbox_timeout"),
+                detail: spoof_timeout,
+                hint: None,
+                artifacts: None,
+                exit_code: 2,
+            },
+            plain_opts,
+        );
+        assert!(timeout_card.contains("Code       : sandbox_timeout"), "{timeout_card}");
+        assert!(!timeout_card.contains("Diagnostic : Proof.lean"), "{timeout_card}");
     }
 }

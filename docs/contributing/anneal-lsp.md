@@ -182,11 +182,16 @@ with `--export-lean-lib` once, then pass `--artifacts <dir>` or set
 
 `cargo anneal verify --export-lean-lib` writes `lean-lib/` on passing runs
 (exit `0`) and deterministic `proof_failed` runs (exit `1`, omitting
-`Proof.olean`), whereas a `sandbox-timeout` run (exit `2`) retains no
-`lean-lib/`. To localize a timed-out unit with `diagnose`, pass `--artifacts`
-from an earlier run containing `lean-lib/` (or pass `--lean-path` pointing at
-exported `Spec`/`Expected`/`Captured` `.olean`s), or export `lean-lib/` on a
-disposable copy via a non-timeout exit-`1` run (for example, temporarily
+`Proof.olean`), and best-effort exports already-compiled ledgered non-proof
+dependencies (`Spec`, `Expected`, `Captured`, `Model`, and bundled `Anneal.*`)
+on `sandbox-timeout` and Lean module compilation (`compile-*`, excluding
+`compile-inspector`) `tool_failed` runs (exit `2`) without masking the
+primary error. When a timeout occurs before those dependencies finish
+compiling (leaving `lean-lib/` absent or incomplete), localize with
+`diagnose` by passing `--artifacts` from an earlier run containing `lean-lib/`
+(or passing `--lean-path` pointing at exported `Spec`/`Expected`/`Captured`
+`.olean`s), or exporting `lean-lib/` on a disposable copy via a non-timeout
+exit-`1` run (for example, temporarily
 stubbing the slow proof with `sorry` without `--allow-sorry-in-proof`, or
 lowering `maxHeartbeats`), then run `diagnose` against the original timed-out
 `Proof.lean`, `--receipt`, and `--timing-sidecar`.

@@ -1219,6 +1219,14 @@ fn target_source_is_modules(
     Ok(is_modules)
 }
 
+fn map_target_export_error(err: Failure) -> Failure {
+    if err.phase == "sandbox-timeout" {
+        err
+    } else {
+        Failure::new(err.code, "target-audit", err.message)
+    }
+}
+
 /// Run `"target-export"` (isolated proof-artifact export) followed by
 /// `"target-audit"` (verdict-producing replay with zero `Proof` `.olean`s
 /// mounted or imported) and validate the strict [`TargetAuditReport`] schema.
@@ -1244,8 +1252,8 @@ impl Checker {
 
     /// Run `"target-export"` in its own isolated ExecSeal child process,
     /// with no write access to `"target-audit"`'s verdict file. Operational
-    /// and policy errors map back to the `"target-audit"` phase so callers
-    /// see a unified audit failure surface.
+    /// (except `"sandbox-timeout"`) and policy errors map back to the
+    /// `"target-audit"` phase so callers see a unified audit failure surface.
     fn run_target_export(
         &mut self,
         inspector_target: &InspectorTargetAuditRequest,
@@ -1267,7 +1275,7 @@ impl Checker {
             })
         };
         self.invoke_inspector("target-export", &export_req)
-            .map_err(|e| Failure::new(e.code, "target-audit", e.message))
+            .map_err(map_target_export_error)
     }
 
     /// Run `"target-audit"` mode over compiled target artifacts with explicit
@@ -10180,5 +10188,20 @@ theorem Proof.verify : Expected.claim := by
             .filter(|e| e.as_str() == Some("Proof.a.b"))
             .collect();
         assert_eq!(sorry_entries.len(), 1, "expected deduplicated Proof.a.b sorry: {report}");
+    }
+
+    #[test]
+    fn map_target_export_error_preserves_sandbox_timeout_phase() {
+        let timeout_err = map_target_export_error(Failure::operational(
+            "sandbox-timeout",
+            "sandboxed child exceeded wall-clock timeout of 5s",
+        ));
+        assert_eq!(timeout_err.code, 2);
+        assert_eq!(timeout_err.phase, "sandbox-timeout");
+
+        let audit_err =
+            map_target_export_error(Failure::operational("target-export", "inspector failed"));
+        assert_eq!(audit_err.code, 2);
+        assert_eq!(audit_err.phase, "target-audit");
     }
 }

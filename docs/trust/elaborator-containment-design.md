@@ -455,9 +455,12 @@ explicitly passed (producing a tainted Receipt v3).
   `stage/control/TrustedBoundary/*.{lean,olean}` (`Types`, `Preflight`,
   `KernelAudit`, `RepoAudit`, `SpecLint`, `TargetAudit`), `stage/ro/*.lean`,
   and every promoted `.olean` in `stage/lib/`.
-  `--export-lean-lib` exports nothing on `tool_failed` or Door 1 failure; on
-  `proof_failed` (exit `1`), it exports `Model`, `Capture`, `Specification`,
-  `Expected`, and bundled `Anneal.*` modules, whereas
+  `--export-lean-lib` exports nothing on Door 1 failures or non-compile
+  `tool_failed` runs (such as `target-audit` kernel-replay rejections or
+  `compile-inspector` failures), best-effort exports ledgered non-proof
+  dependencies on `sandbox-timeout` or `compile-*` failures without masking the
+  primary error, and on `proof_failed` (exit `1`) exports `Model`, `Capture`,
+  `Specification`, `Expected`, and bundled `Anneal.*` modules, whereas
   `finalize_passing_artifacts` exports authored `Proof` `.olean` artifacts only
   after `"target-audit"`, post-audit input/capture-binary binding, provenance,
   sandbox-consistency, `sorry_declarations`, and `result.json` write checks
