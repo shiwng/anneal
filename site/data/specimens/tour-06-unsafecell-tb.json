@@ -1,0 +1,92 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "tour-06-unsafecell-tb",
+  "group": "Tour · Stop 6",
+  "title": "Real Rust Aliasing: UnsafeCell & Tree Borrows",
+  "engine": "lean4",
+  "tier": 2,
+  "evidence_tier": "formal_check_concrete",
+  "scope_label": "Formal Check · Input (10, 42)",
+  "evidence_note": "Checks captured Profile v3 MIR and Tree Borrows freeze maps in Lean 4.",
+  "deep_link": "tour/unsafecell-tree-borrows/",
+  "cli_hint": "cargo anneal verify --manifest-path Cargo.toml",
+  "variants": [
+    {
+      "id": "mycell-valid",
+      "label": "MyCell (with UnsafeCell)",
+      "source_ref": "mycell_tb::set_and_get (Tree Borrows)",
+      "scope_label": "Formal Check · Input (10, 42)",
+      "code": "#![no_std]\nuse core::cell::UnsafeCell;\n\n#[repr(transparent)]\npub struct MyCell {\n    data: UnsafeCell<u32>,\n}\n\n/// Sound interior mutability: `UnsafeCell` lifts the Tree Borrows\n/// read-only freeze on the shared `&MyCell` reference.\npub fn set_and_get(cell: &MyCell, v: u32) -> u32 {\n    unsafe {\n        *cell.data.get() = v;\n        *cell.data.get()\n    }\n}",
+      "ok_lines": [
+        6,
+        13,
+        14
+      ],
+      "proof_body": "theorem verify :\n    WellFormedTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩ :=\n  checkReturnU32_sound (by decide +kernel)",
+      "verified_headline": "Interior mutation through UnsafeCell is UB-free under Tree Borrows and returns 42.",
+      "ready_hint": "Click Verify (⌘↵) to check MyCell::set_and_get under Tree Borrows."
+    },
+    {
+      "id": "drop-unsafecell-ub",
+      "label": "Drop UnsafeCell (UB)",
+      "source_ref": "mycell_tb::set_and_get_no_unsafecell (Tree Borrows)",
+      "scope_label": "Formal Check · Input (10, 42)",
+      "expect_ub": true,
+      "code": "#![no_std]\n\n/// Mutant: drop `UnsafeCell` and cast `&u32` to `*mut u32`.\n/// `rustc` compiles this and x86-64 tests appear to pass,\n/// but writing through a frozen shared reference is Tree Borrows UB.\npub fn set_and_get_no_unsafecell(r: &u32, v: u32) -> u32 {\n    let p = (&raw const *r) as *mut u32;\n    unsafe {\n        *p = v;\n        *r\n    }\n}",
+      "ok_lines": [],
+      "highlight_lines": [
+        7,
+        9
+      ],
+      "proof_body": "theorem verify :\n    WellFormedTbWith (entryProgForBody Captured.program 1) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 1) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩ :=\n  checkReturnU32_sound (by decide +kernel)",
+      "reject_headline": "Writing through &u32 violates Tree Borrows aliasing (no UnsafeCell).",
+      "ub_refutation_note": "Formal UB refutation: without UnsafeCell, Captured.tbProgramMeta marks &u32 frozen under Tree Borrows. Evaluating body_1 faults with FaultKind.undefined (certifiable as ¬ WellFormedTbWith via isUbTb_refutes).",
+      "ready_hint": "Click Verify (⌘↵) to watch Tree Borrows catch the aliasing UB."
+    }
+  ],
+  "tabs": {
+    "default": "rust",
+    "rust": {
+      "label": "Rust",
+      "source_ref": "mycell_tb::set_and_get (Tree Borrows)",
+      "code": "#![no_std]\nuse core::cell::UnsafeCell;\n\n#[repr(transparent)]\npub struct MyCell {\n    data: UnsafeCell<u32>,\n}\n\n/// Sound interior mutability: `UnsafeCell` lifts the Tree Borrows\n/// read-only freeze on the shared `&MyCell` reference.\npub fn set_and_get(cell: &MyCell, v: u32) -> u32 {\n    unsafe {\n        *cell.data.get() = v;\n        *cell.data.get()\n    }\n}",
+      "ok_lines": [
+        6,
+        13,
+        14
+      ]
+    },
+    "mir": {
+      "label": "Compiler MIR",
+      "fixture_id": "mycell_tb_captured_lean"
+    }
+  },
+  "lean": {
+    "filename": "Proof.lean",
+    "target_theorem": "Proof.verify",
+    "captured_lean_fixture_id": "mycell_tb_captured_lean",
+    "overlays": [
+      "foundation_ir",
+      "trusted"
+    ],
+    "locked_preamble": "prelude\nimport Init.NotationExtra\nimport Init.Data.List.Basic\nimport Trusted.MirSemantics\nimport Captured\n\nnamespace Proof\n\nopen Trusted.MirAst Trusted.MirSemantics\n\n-- === Compact Track A concrete Tree Borrows engine (92 lines — down from 178!) ===\nprivate noncomputable def execTb : Nat → Program → TbProgramMeta → StateTb → Option (StepResult StateTb TerminalOut)\n  | 0, _, _, _ => none\n  | n + 1, p, pm, s =>\n    match evalStepTbWith p pm 0 s with\n    | .step s' => execTb n p pm s'\n    | other => some other\n\nprivate theorem execTb_done_reaches {p pm out} :\n    ∀ n s0 s, execTb n p pm s0 = some (.done out) → ReachesTbWith p pm s0 s →\n      ∃ m, execTb m p pm s = some (.done out) := by\n  intro n s0 s hE hR\n  induction hR with\n  | refl => exact ⟨n, hE⟩\n  | tail _ hStep ih =>\n    let ⟨m, hm⟩ := ih\n    let ⟨c, hc, hEv⟩ := hStep; have : c = 0 := hc; subst this\n    cases m with\n    | zero => cases hm\n    | succ m' =>\n      unfold execTb at hm; rw [hEv] at hm; exact ⟨m', hm⟩\n\nprivate theorem execTb_sound {p pm q s0 out}\n    (hInit : initStateTbWith p pm q = .ok s0) (hExec : execTb 32 p pm s0 = some (.done out)) :\n    WellFormedTbWith p pm q ∧ ∀ out', BehaviorTbWith p pm q out' → out' = out := by\n  refine ⟨⟨⟨s0, hInit, fun _ _ => ⟨0, rfl⟩⟩, ?_⟩, ?_⟩\n  · intro k hF; unfold ReachesResultTbWith at hF; rw [hInit] at hF\n    let ⟨s, hR, c, hc, hEv⟩ := hF; have : c = 0 := hc; subst this\n    let ⟨m, hm⟩ := execTb_done_reaches 32 s0 s hExec hR\n    cases m with | zero => cases hm | succ _ => unfold execTb at hm; rw [hEv] at hm; cases hm\n  · intro out' hB; unfold BehaviorTbWith ReachesResultTbWith at hB; rw [hInit] at hB\n    let ⟨s, hR, c, hc, hEv⟩ := hB; have : c = 0 := hc; subst this\n    let ⟨m, hm⟩ := execTb_done_reaches 32 s0 s hExec hR\n    cases m with | zero => cases hm | succ _ => unfold execTb at hm; rw [hEv] at hm; cases hm; rfl\n\nprivate noncomputable def runTb (p : Program) (pm : TbProgramMeta) (q : Query) :\n    Option (StepResult StateTb TerminalOut) :=\n  match initStateTbWith p pm q with\n  | .error k => some (.fault k)\n  | .ok s0 => execTb 32 p pm s0\n\nprivate noncomputable def checkReturnU32 (expected : Nat) : Option (StepResult StateTb TerminalOut) → Bool\n  | some (.done (.returned ⟨.scalar sv, _⟩)) =>\n    IntWidth.beq sv.width .i32 && !sv.signed && (sv.bits == BitVec.ofNat 128 expected)\n  | _ => false\n\ntheorem checkReturnU32_sound {p pm q expected} (h : checkReturnU32 expected (runTb p pm q) = true) :\n    WellFormedTbWith p pm q ∧\n    ∀ out, BehaviorTbWith p pm q out → ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 expected⟩, m⟩ := by\n  cases hRun : runTb p pm q with\n  | none => rw [hRun] at h; exact Bool.noConfusion h\n  | some res =>\n    rw [hRun] at h\n    cases res with\n    | fault _ | step _ => exact Bool.noConfusion h\n    | done term =>\n      cases term with\n      | unwound _ | aborted _ => exact Bool.noConfusion h\n      | returned ro =>\n        cases ro with | mk rv rm =>\n        cases rv with\n        | scalar sv =>\n          cases sv with | mk w sg bits =>\n          unfold checkReturnU32 at h\n          have hw : w = .i32 := by cases w <;> first | rfl | exact Bool.noConfusion h\n          subst hw\n          have hs : sg = false := by cases sg <;> first | rfl | exact Bool.noConfusion h\n          subst hs\n          have hb : bits = BitVec.ofNat 128 expected := of_decide_eq_true h\n          subst hb\n          unfold runTb at hRun\n          cases hI : initStateTbWith p pm q with\n          | error _ => rw [hI] at hRun; cases hRun\n          | ok s0 => rw [hI] at hRun; let ⟨hWf, hB⟩ := execTb_sound hI hRun; exact ⟨hWf, fun o ho => ⟨rm, hB o ho⟩⟩\n        | _ => exact Bool.noConfusion h\n\ndef cellQuery (initVal newVal : Nat) : Query :=\n  { args := [ .ptr ⟨some 1, 0, .isize⟩, .scalar ⟨.i32, false, BitVec.ofNat 128 newVal⟩ ],\n    callerMem := ⟨[{ allocId := 1, alignLog2 := 2, mutability := .mut,\n                     bytes := [.init (UInt8.ofNat (initVal % 256)) none, .init (UInt8.ofNat ((initVal / 256) % 256)) none,\n                               .init (UInt8.ofNat ((initVal / 65536) % 256)) none, .init (UInt8.ofNat ((initVal / 16777216) % 256)) none],\n                     live := true }]⟩ }",
+    "editable_starter": "theorem verify :\n    WellFormedTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩ :=\n  checkReturnU32_sound (by decide +kernel)",
+    "solution": "theorem verify :\n    WellFormedTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩ :=\n  checkReturnU32_sound (by decide +kernel)",
+    "sorry_cheat": "theorem verify :\n    WellFormedTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩ := by\n  sorry",
+    "axiom_cheat": "axiom cheat : WellFormedTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) ∧\n    ∀ out, BehaviorTbWith (entryProgForBody Captured.program 0) Captured.tbProgramMeta (cellQuery 10 42) out →\n      ∃ m, out = .returned ⟨.scalar ⟨.i32, false, BitVec.ofNat 128 42⟩, m⟩\ntheorem verify : _ := cheat",
+    "locked_epilogue": "\nend Proof\n\n#print axioms Proof.verify\n",
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "expected_starter_verdict": "VERIFIED",
+    "expected_solution_verdict": "VERIFIED",
+    "plate_label": "Proof.lean (Tree Borrows soundness check)",
+    "show_solution": false
+  },
+  "static_preview": {
+    "verdict": "Verify MyCell (with UnsafeCell), then switch to Drop UnsafeCell (UB).",
+    "summary": "Click Verify (⌘↵) to check real captured Rust MIR under Anneal's Tree Borrows aliasing model."
+  }
+}

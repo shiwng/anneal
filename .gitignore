@@ -9,6 +9,9 @@
 target/
 /result*
 /site/public/
+/site/static/assets/wasm/
+/site/static/assets/fixtures/
+site/wasm/editor/node_modules/
 **/.lake/
 **/*.olean
 **/*.olean.server

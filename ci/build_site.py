@@ -438,6 +438,12 @@ def render_llms_txt(
         ),
         (f"- [Acknowledgments]({base}/acknowledgments/): External papers, "
          "tools, and libraries that shaped Anneal."),
+        (f"- [Interactive Tour]({base}/tour/): Six-stop hands-on walkthrough "
+         f"(single-page edition: `{base}/tour/all/`)."),
+        (f"- [Playground]({base}/play/): In-browser WebAssembly MIR evaluator, "
+         "Receipt v3 inspector, 2-kernel replay, and Lean 4 scratchpad."),
+        (f"- [Blog]({base}/blog/): Technical notes and updates "
+         f"(Atom feed: `{base}/blog/atom.xml`)."),
         f"- [Benchmarks]({base}/bench/): Verification performance dashboards.",
         (f"- [Full Concise User Bundle]({base}/llms-full.txt): Single-file "
          "Markdown bundle combining README, the `cargo-anneal` skill, and "
@@ -659,6 +665,41 @@ def _make_tree_owner_writable(root: Path) -> None:
             os.chmod(fpath, fmode | stat.S_IRUSR | stat.S_IWUSR)
 
 
+def stage_specimens(repo_root: Path, dest_static: Path) -> None:
+    """Publish declarative `site/data/specimens/*.json` and `specimens/index.json`."""
+    spec_dir = repo_root / "site" / "data" / "specimens"
+    if not spec_dir.is_dir():
+        return
+    out_dir = dest_static / "specimens"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index: list[dict[str, object]] = []
+    for path in sorted(spec_dir.glob("*.json")):
+        if path.is_symlink():
+            raise BuildError(f"symlinked specimen is forbidden: {path}")
+        raw = path.read_bytes()
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise BuildError(f"{path.name}: invalid specimen JSON: {e}") from e
+        spec_id = data.get("id")
+        if not isinstance(spec_id, str) or spec_id != path.stem:
+            raise BuildError(
+                f"{path.name}: specimen `id` ({spec_id!r}) must match filename stem"
+            )
+        (out_dir / path.name).write_bytes(raw)
+        index.append({
+            "id": spec_id,
+            "title": data.get("title", spec_id),
+            "group": data.get("group", ""),
+            "engine": data.get("engine", ""),
+            "tier": data.get("tier", 1),
+            "deep_link": data.get("deep_link", ""),
+        })
+    (out_dir / "index.json").write_text(
+        json.dumps(index, indent=2) + "\n", encoding="utf-8"
+    )
+
+
 def stage_site(
     repo_root: Path,
     temp_dir: Path,
@@ -682,6 +723,7 @@ def stage_site(
     (staged / "content" / "acknowledgments.md").write_text(
         transform_acknowledgments(ack_text, repo_root), encoding="utf-8"
     )
+    stage_specimens(repo_root, staged / "static")
     write_agent_entrypoints(staged / "static", entrypoints)
     return staged
 
@@ -702,6 +744,10 @@ def main(argv: list[str] | None = None) -> int:
                          help="run `zola check --skip-external-links` first")
     build_p.add_argument("--repo-root", default=default_root,
                          help="repository root (default: script parent dir)")
+    build_p.add_argument(
+        "--wasm-assets-dir", default=None,
+        help="optional directory containing built `assets/` (Wasm + fixtures) to copy into output",
+    )
 
     serve_p = sub.add_parser("serve", help="preview the site locally")
     serve_p.add_argument("--port", default="1111", help="local server port")
@@ -738,6 +784,15 @@ def main(argv: list[str] | None = None) -> int:
                 # `zola build` so leading-dot directories (`.well-known/`) are
                 # guaranteed present regardless of Zola's dotfile handling.
                 write_agent_entrypoints(out_dir, entrypoints)
+                if args.wasm_assets_dir:
+                    assets_src = Path(args.wasm_assets_dir).resolve() / "assets"
+                    if not assets_src.is_dir():
+                        raise BuildError(
+                            f"--wasm-assets-dir missing assets/ subdir: {assets_src}"
+                        )
+                    shutil.copytree(
+                        assets_src, out_dir / "assets", dirs_exist_ok=True
+                    )
             else:
                 serve_base_url = normalize_base_url(
                     f"http://{args.interface}:{args.port}"

@@ -1,0 +1,1084 @@
+/*
+ * Copyright 2026 The Fuchsia Authors
+ *
+ * Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+ * <LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+ * license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+ * This file may not be copied, modified, or distributed except according to
+ * those terms.
+ */
+
+:root {
+  --paper-plate: #faf9f6;
+  --paper-plate-alt: #f4f2ec;
+  --hairline: rgba(17, 17, 17, 0.18);
+  --hairline-strong: rgba(17, 17, 17, 0.38);
+  --ink-muted: rgba(17, 17, 17, 0.65);
+  --verdict-ok: #1f5c3a;
+  --verdict-ok-bg: rgba(31, 92, 58, 0.08);
+  --verdict-tested: #2b4c7e;
+  --verdict-tested-bg: rgba(43, 76, 126, 0.09);
+  --verdict-warn: #8a4b08;
+  --verdict-warn-bg: rgba(138, 75, 8, 0.08);
+  --verdict-fail: #9e2a1c;
+  --verdict-fail-bg: rgba(158, 42, 28, 0.08);
+  --accent-ink: #2b4c7e;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+anneal-specimen {
+  display: block;
+  box-sizing: border-box;
+  background: var(--paper-plate);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: "Baskervville", Georgia, "Times New Roman", serif;
+}
+
+anneal-specimen [hidden] {
+  display: none !important;
+}
+
+.specimen-mode-inline {
+  margin: 1.5rem 0;
+}
+
+.specimen-mode-tour,
+.specimen-mode-lab {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.specimen-mode-tour {
+  height: 100%;
+}
+
+/* Header: shown only in inline / static cards (omitted in tour & lab to avoid duplicate titles) */
+.specimen-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 1rem;
+  background: var(--background);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.specimen-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.specimen-title {
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.specimen-badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--hairline-strong);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: var(--paper-plate);
+  color: var(--ink-muted);
+}
+
+.specimen-deeplink {
+  color: inherit;
+  font-size: 0.9rem;
+  font-style: italic;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+/* Underlined literary artifact tabs (distinct from scenario chips and action buttons) */
+.specimen-tabbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0 0.85rem;
+  background: var(--background);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.specimen-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.2rem;
+}
+
+.specimen-tab {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: "Baskervville", Georgia, "Times New Roman", serif;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.specimen-tab:hover {
+  color: var(--ink);
+}
+
+.specimen-tab:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+}
+
+.specimen-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--ink);
+}
+
+/* Scenario / variant strip (visually distinct from tabs) */
+.specimen-scenario-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.45rem;
+  padding: 0.45rem 0.85rem;
+  background: var(--paper-plate-alt);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.specimen-scenario-label {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-right: 0.15rem;
+}
+
+.specimen-chip {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 0.18rem 0.58rem;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--ink-muted);
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.specimen-chip:hover {
+  color: var(--ink);
+  border-color: var(--hairline-strong);
+}
+
+.specimen-chip:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+
+.specimen-chip[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--ink);
+  background: rgba(17, 17, 17, 0.07);
+}
+
+/* Sub-switcher inside the unified Generated tab */
+.specimen-subtabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.specimen-subtab {
+  appearance: none;
+  padding: 0.16rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.specimen-subtab:hover {
+  color: var(--ink);
+}
+
+.specimen-subtab[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--background);
+  border-color: var(--hairline-strong);
+}
+
+/* Action buttons & overflow menus */
+.specimen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.specimen-btn {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0.25rem 0.68rem;
+  border: 1px solid var(--hairline-strong);
+  background: var(--background);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.specimen-btn:hover {
+  border-color: var(--ink);
+}
+
+.specimen-btn:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+
+.specimen-btn-primary {
+  background: var(--ink);
+  color: var(--background);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+
+.specimen-btn-primary:hover {
+  background: #2b2b2b;
+}
+
+.specimen-btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.specimen-btn-quiet:hover {
+  color: var(--ink);
+  border-color: var(--hairline);
+  background: var(--background);
+}
+
+.specimen-btn-danger {
+  border-color: var(--verdict-fail);
+  color: var(--verdict-fail);
+}
+
+.specimen-btn-danger:hover {
+  background: var(--verdict-fail-bg);
+}
+
+.specimen-btn[disabled] {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Quiet dropdown menus (`Try breaking it ▾` and `⋯`) */
+.specimen-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.specimen-menu > summary {
+  list-style: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0.25rem 0.62rem;
+  border: 1px solid var(--hairline);
+  background: var(--background);
+  color: var(--ink-muted);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.specimen-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.specimen-menu > summary:hover,
+.specimen-menu[open] > summary {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.specimen-menu-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  min-width: 17rem;
+  max-width: min(92vw, 28rem);
+  padding: 0.35rem;
+  background: var(--background);
+  border: 1px solid var(--ink);
+  box-shadow: 0 8px 22px rgba(17, 17, 17, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.specimen-menu--down .specimen-menu-pop {
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+
+.specimen-menu-item {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 0.38rem 0.55rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.specimen-menu-item:hover {
+  background: var(--paper-plate-alt);
+}
+
+.specimen-menu-section {
+  padding: 0.35rem 0.5rem;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.specimen-menu-section code {
+  display: block;
+  margin-top: 0.25rem;
+  padding: 0.3rem 0.45rem;
+  background: var(--paper-plate);
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
+  overflow-x: auto;
+}
+
+/* Code / editor plate: auto-sized for static plates (no dead void), flex for live editors */
+.specimen-plate {
+  position: relative;
+  flex: 0 1 auto;
+  overflow: auto;
+  background: var(--paper-plate);
+}
+
+.specimen-plate--editor {
+  flex: 1 1 auto;
+  min-height: 9rem;
+}
+
+.specimen-plate-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.32rem 0.85rem;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.1);
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.specimen-code {
+  margin: 0;
+  padding: 0.75rem 0.95rem;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.58;
+  overflow-x: auto;
+  tab-size: 4;
+  white-space: pre;
+}
+
+/* Code lines wrapped individually so highlighted lines never add blank lines */
+.specimen-code .code-line {
+  display: block;
+  min-height: 1.58em;
+}
+
+.specimen-code .line-hl {
+  display: block;
+  background: var(--verdict-fail-bg);
+  border-left: 2px solid var(--verdict-fail);
+  padding-left: 0.5rem;
+  margin-left: -0.65rem;
+}
+
+.specimen-code .line-ok {
+  display: block;
+  background: var(--verdict-ok-bg);
+  border-left: 2px solid var(--verdict-ok);
+  padding-left: 0.5rem;
+  margin-left: -0.65rem;
+}
+
+/* 1-line collapsed live Spec.lean strip directly under Rust editor (no ms timings!) */
+.specimen-spec-strip {
+  border-top: 1px solid var(--hairline);
+  background: var(--background);
+}
+
+.specimen-spec-strip > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.85rem;
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  background: var(--paper-plate-alt);
+  user-select: none;
+}
+
+.specimen-spec-strip > summary::-webkit-details-marker {
+  display: none;
+}
+
+.specimen-spec-strip > summary::before {
+  content: "▸";
+  font-size: 0.7rem;
+  transition: transform 120ms ease;
+}
+
+.specimen-spec-strip[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.specimen-spec-strip > summary:hover {
+  color: var(--ink);
+}
+
+.specimen-spec-strip.is-error > summary {
+  color: var(--verdict-fail);
+  background: var(--verdict-fail-bg);
+}
+
+.specimen-spec-strip-note {
+  padding: 0.38rem 0.85rem;
+  border-top: 1px solid var(--hairline);
+  background: var(--paper-plate-alt);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.specimen-live-spec-code {
+  margin: 0;
+  padding: 0.55rem 0.85rem;
+  max-height: 11rem;
+  overflow: auto;
+  border-top: 1px solid rgba(17, 17, 17, 0.1);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.48;
+  white-space: pre;
+  color: var(--ink);
+}
+
+.specimen-proof-notice {
+  padding: 0.42rem 0.85rem;
+  background: var(--verdict-warn-bg);
+  border-bottom: 1px solid rgba(138, 75, 8, 0.28);
+  color: var(--verdict-warn);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.specimen-proof-notice code {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+.specimen-locked-toast {
+  padding: 0.35rem 0.85rem;
+  background: var(--verdict-warn-bg);
+  border-bottom: 1px solid var(--verdict-warn);
+  color: var(--verdict-warn);
+  font-family: var(--mono);
+  font-size: 0.73rem;
+}
+
+/* Interactive slice byte-ribbon inputs */
+.specimen-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.1rem;
+  padding: 0.55rem 0.85rem;
+  background: var(--background);
+  border-top: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+.specimen-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.specimen-input-group input[type="range"] {
+  width: 7.5rem;
+  accent-color: var(--ink);
+}
+
+.specimen-byte-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.specimen-byte-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 2.1rem;
+  padding: 0.15rem 0.25rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-plate);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.specimen-byte-cell.byte-left {
+  background: var(--verdict-ok-bg);
+  border-color: var(--verdict-ok);
+}
+
+.specimen-byte-cell.byte-right {
+  background: rgba(43, 76, 126, 0.08);
+  border-color: var(--accent-ink);
+}
+
+.specimen-byte-cell.byte-oob {
+  background: var(--verdict-fail-bg);
+  border-color: var(--verdict-fail);
+}
+
+.specimen-byte-idx {
+  font-size: 0.62rem;
+  color: var(--ink-muted);
+}
+
+/* Action bar + calm inline download caption / progress */
+.specimen-actionbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
+  padding: 0.5rem 0.85rem;
+  background: var(--paper-plate-alt);
+  border-top: 1px solid var(--hairline);
+}
+
+.specimen-actionbar--spare {
+  padding: 0.3rem 0.85rem;
+  justify-content: flex-end;
+}
+
+.specimen-actionbar-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.specimen-size-note {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.specimen-inline-boot {
+  padding: 0.55rem 0.85rem;
+  background: var(--background);
+  border-top: 1px solid var(--hairline);
+}
+
+.specimen-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.specimen-progress-bar {
+  width: 100%;
+  height: 5px;
+  background: rgba(17, 17, 17, 0.1);
+  overflow: hidden;
+}
+
+.specimen-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ink);
+  transition: width 120ms linear;
+}
+
+.specimen-progress-text {
+  margin-top: 0.28rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Verdict strip: 1 crisp verdict pill + 1-line summary + 1 quiet scope label */
+.specimen-verdict {
+  padding: 0.7rem 0.9rem;
+  background: var(--background);
+  border-top: 1px solid var(--hairline);
+}
+
+.specimen-mode-tour .specimen-verdict {
+  max-height: 44vh;
+  overflow-y: auto;
+  flex: 0 1 auto;
+}
+
+.specimen-verdict-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+  margin-bottom: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.verdict-pill {
+  display: inline-block;
+  padding: 0.14rem 0.5rem;
+  border: 1px solid var(--hairline-strong);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.verdict-pill.tone-ok {
+  color: var(--verdict-ok);
+  border-color: var(--verdict-ok);
+  background: var(--verdict-ok-bg);
+}
+
+.verdict-pill.tone-tested {
+  color: var(--verdict-tested);
+  border-color: var(--verdict-tested);
+  background: var(--verdict-tested-bg);
+}
+
+.verdict-pill.tone-warn {
+  color: var(--verdict-warn);
+  border-color: var(--verdict-warn);
+  background: var(--verdict-warn-bg);
+}
+
+.verdict-pill.tone-fail {
+  color: var(--verdict-fail);
+  border-color: var(--verdict-fail);
+  background: var(--verdict-fail-bg);
+}
+
+.verdict-pill.tone-neutral {
+  color: var(--ink);
+  background: var(--paper-plate);
+}
+
+.verdict-scope {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+}
+
+.verdict-latency {
+  color: var(--ink-muted);
+  font-size: 0.71rem;
+}
+
+.specimen-verdict-summary {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+
+.specimen-quorum-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+}
+
+.specimen-quorum-grid--stack {
+  grid-template-columns: 1fr;
+}
+
+.quorum-card {
+  min-width: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-plate);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.quorum-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.specimen-checklist {
+  list-style: none;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.specimen-checklist li,
+.specimen-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+  padding: 0.32rem 0.6rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-plate);
+}
+
+.specimen-check-mark {
+  font-weight: 700;
+  flex: none;
+}
+
+.specimen-check-label {
+  font-weight: 700;
+  color: var(--ink);
+  flex: none;
+}
+
+.specimen-check-label::after {
+  content: ":";
+}
+
+.specimen-check-detail {
+  color: var(--ink-muted);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.specimen-check-mark.is-pass,
+.specimen-check-row.is-pass .specimen-check-mark { color: var(--verdict-ok); }
+.specimen-check-mark.is-warn,
+.specimen-check-row.is-warn .specimen-check-mark { color: var(--verdict-warn); }
+.specimen-check-mark.is-fail,
+.specimen-check-row.is-fail .specimen-check-mark { color: var(--verdict-fail); }
+
+@media (max-width: 600px) {
+  .specimen-actionbar {
+    flex-wrap: nowrap;
+  }
+
+  .specimen-actionbar .specimen-size-note {
+    display: none;
+  }
+}
+
+.specimen-details {
+  margin-top: 0.55rem;
+  border-top: 1px dashed rgba(17, 17, 17, 0.16);
+  padding-top: 0.45rem;
+}
+
+.specimen-details summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.specimen-details pre {
+  margin: 0.45rem 0 0;
+  padding: 0.55rem 0.7rem;
+  background: var(--paper-plate);
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 15rem;
+}
+
+.specimen-spec-diag {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--verdict-fail-bg);
+  color: var(--verdict-fail);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.specimen-diff-box {
+  margin-top: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--paper-plate);
+  border-top: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.diff-add { color: var(--verdict-ok); }
+.diff-del { color: var(--verdict-fail); }
+
+.specimen-static-code pre {
+  margin: 0;
+  padding: 0.75rem 0.95rem;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.58;
+  overflow-x: auto;
+}
+
+.specimen-static-note {
+  padding: 0.65rem 0.95rem;
+  background: var(--background);
+  border-top: 1px solid var(--hairline);
+  font-size: 0.95rem;
+}
+
+.specimen-static-note p {
+  margin: 0.3rem 0 0;
+  color: var(--ink-muted);
+}
+
+.specimen-noscript {
+  margin: 0;
+  padding: 0.55rem 0.95rem;
+  font-size: 0.86rem;
+  font-style: italic;
+  border-top: 1px solid var(--hairline);
+}
+
+.specimen-cm-host {
+  min-height: 6rem;
+}
+
+.specimen-cm-host--lean {
+  min-height: 13rem;
+}
+
+.specimen-cm-host--full-rust {
+  min-height: 8rem;
+}
+
+.specimen-stale-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.85rem;
+  background: var(--verdict-warn-bg);
+  border-bottom: 1px solid var(--verdict-warn);
+  font-size: 0.86rem;
+}
+
+/* Playground shell (/play/) — Clean 2-mode layout */
+.play-shell {
+  max-width: 76rem;
+  width: calc(100% - 2 * clamp(12px, 3vw, 24px));
+  margin: 0 auto 3rem;
+}
+
+.play-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0 0.25rem;
+  margin-bottom: 0.85rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.play-mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.play-mode-tab {
+  appearance: none;
+  padding: 0.55rem 0.85rem;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: "Baskervville", Georgia, "Times New Roman", serif;
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.play-mode-tab:hover {
+  color: var(--ink);
+}
+
+.play-mode-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--ink);
+}
+
+.play-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 1rem;
+  padding: 0.55rem 0.85rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--hairline);
+  background: var(--paper-plate);
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.play-bar-left {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  flex: 1 1 20rem;
+}
+
+.play-bar label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.play-bar select {
+  box-sizing: border-box;
+  min-height: 32px;
+  max-width: 100%;
+  width: min(100%, 34rem);
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--hairline-strong);
+  background: var(--background);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+/* Audit Artifact mode (Receipt v3, Receipt Diff, 2-Kernel Quorum, BYO Paste) */
+.play-audit-card {
+  border: 1px solid var(--hairline);
+  background: var(--paper-plate);
+  padding: 0.9rem 1rem;
+}
+
+.play-audit-card p {
+  margin: 0 0 0.6rem;
+  font-size: 0.96rem;
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.play-audit-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 11rem;
+  margin: 0 0 0.65rem;
+  padding: 0.65rem;
+  border: 1px solid var(--hairline);
+  background: var(--background);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.48;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .specimen-tab,
+  .specimen-chip,
+  .specimen-btn,
+  .specimen-progress-fill,
+  .specimen-spec-strip > summary::before {
+    transition: none;
+  }
+}

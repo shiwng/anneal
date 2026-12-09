@@ -10,3 +10,6 @@
 # `--base-url` so that links always match where GitHub Pages mounts the site.
 base_url = "https://anneal.rs"
 title = "Anneal"
+description = "Formal verification and optimization for Rust programs in Lean 4."
+generate_feeds = true
+feed_filenames = ["atom.xml"]

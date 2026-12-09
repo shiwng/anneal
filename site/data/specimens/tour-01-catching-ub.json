@@ -1,0 +1,95 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "tour-01-catching-ub",
+  "group": "Tour · Stop 1",
+  "title": "Catching UB in unsafe Rust",
+  "engine": "mir_eval",
+  "tier": 1,
+  "evidence_tier": "concrete_mir_eval",
+  "evidence_note": "Evaluates real captured rustc MIR on concrete inputs.",
+  "deep_link": "tour/catching-ub/",
+  "cli_hint": "cargo anneal verify --manifest-path Cargo.toml",
+  "tabs": {
+    "default": "rust",
+    "rust": {
+      "label": "Rust",
+      "source_ref": "zerocopy::SplitByteSlice::split_at_unchecked",
+      "code": "#[anneal::spec(\n    safety_requires(mid <= self.len()),\n    ensures(|(l, r)| l.len() == mid && r.len() == self.len() - mid)\n)]\npub unsafe fn split_at_unchecked(self, mid: usize) -> (Self, Self) {\n    let len = self.len();\n    unsafe {\n        (self.get_unchecked(..mid), self.get_unchecked(mid..len))\n    }\n}"
+    },
+    "mir": {
+      "label": "Compiler MIR",
+      "fixture_id": "zerocopy_08"
+    }
+  },
+  "variants": [
+    {
+      "id": "valid",
+      "label": "Valid (mid = 2)",
+      "fixture_id": "zerocopy_08",
+      "control": "slice_split",
+      "params": {
+        "bytes": [
+          10,
+          20,
+          30,
+          40
+        ],
+        "mid": 2
+      },
+      "ok_lines": [
+        8
+      ],
+      "expected_outcome": "returned"
+    },
+    {
+      "id": "mutant_oob",
+      "label": "Out of bounds (mid = 5)",
+      "fixture_id": "zerocopy_08",
+      "control": "slice_split",
+      "params": {
+        "bytes": [
+          10,
+          20,
+          30,
+          40
+        ],
+        "mid": 5
+      },
+      "highlight_lines": [
+        8
+      ],
+      "expected_outcome": "ub"
+    },
+    {
+      "id": "safe_checked",
+      "label": "Safe checked_split",
+      "fixture_id": "option_checked_split",
+      "mode": "probe_all",
+      "source_ref": "split_dst_prefix (checked bounds wrapper)",
+      "code": "// Checked bounds guard prevents UB by returning None\n// whenever the slice is too short:\npub fn checked_split_prefix(bytes: &[u8]) -> Option<(&[u8], &[u8])> {\n    if bytes.len() < 4 {\n        return None;\n    }\n    Some(unsafe { bytes.split_at_unchecked(4) })\n}",
+      "ok_lines": [
+        4,
+        5
+      ],
+      "ok_summary": "Returned cleanly across tested slice lengths — no UB observed (bounded check, not a universal proof).",
+      "expected_outcome": "returned"
+    },
+    {
+      "id": "overflow_unchecked_add",
+      "label": "Overflow: unchecked_add",
+      "fixture_id": "ub_unchecked_add_signed_overflow",
+      "mode": "probe_all",
+      "source_ref": "miri_ub::unchecked_add_signed_overflow (i32)",
+      "code": "// Compiles cleanly, yet overflowing unchecked_add is instant UB:\npub unsafe fn unchecked_add_signed_overflow() -> i32 {\n    unsafe { i32::MAX.unchecked_add(1) }\n}",
+      "highlight_lines": [
+        3
+      ],
+      "ub_summary": "Undefined behavior caught in real compiler MIR: signed i32::MAX.unchecked_add(1) overflows.",
+      "expected_outcome": "ub"
+    }
+  ],
+  "static_preview": {
+    "verdict": "Failed — Undefined Behavior when mid > len; Safe on Tested Input when mid <= len",
+    "summary": "Drag mid past 4 or click Out of bounds (mid = 5) to watch Anneal catch UB in real compiler MIR."
+  }
+}

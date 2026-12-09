@@ -1,0 +1,37 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "tour-04-inside-a-proof",
+  "group": "Tour · Stop 4",
+  "title": "Inside a Proof: All Inputs at Once",
+  "engine": "lean4",
+  "tier": 2,
+  "evidence_tier": "live_lean_kernel",
+  "scope_label": "Formal Proof · All Inputs",
+  "evidence_note": "Checked live by Lean 4 v4.35.0 WebAssembly.",
+  "deep_link": "tour/inside-a-proof/",
+  "cli_hint": "cargo anneal verify --manifest-path Cargo.toml",
+  "lean": {
+    "filename": "SplitLen.lean",
+    "target_theorem": "split_len_conserved",
+    "plate_label": "SplitLen.lean (specification locked above)",
+    "rust_reminder": "Rust (Stop 1): pub unsafe fn split_at_unchecked(self, mid: usize) -> (Self, Self)",
+    "show_solution": true,
+    "locked_preamble": "-- Specification (locked — cannot be altered by the proof)\ndef SplitLenSpec : Prop :=\n  ∀ (len mid : Nat), mid ≤ len → mid + (len - mid) = len",
+    "editable_starter": "-- Replace `sorry` with `Nat.add_sub_of_le` (or click Show Solution)\ntheorem split_len_conserved : SplitLenSpec :=\n  fun _ _ => sorry",
+    "solution": "theorem split_len_conserved : SplitLenSpec :=\n  fun _ _ => Nat.add_sub_of_le",
+    "sorry_cheat": "theorem split_len_conserved : SplitLenSpec :=\n  fun _ _ => sorry",
+    "axiom_cheat": "axiom cheat_len : False\ntheorem split_len_conserved : SplitLenSpec := False.elim cheat_len",
+    "locked_epilogue": "\n-- Locked trust-boundary check\nexample : SplitLenSpec := split_len_conserved\n#print axioms split_len_conserved\n",
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "expected_starter_verdict": "TAINTED_SORRY",
+    "expected_solution_verdict": "VERIFIED"
+  },
+  "static_preview": {
+    "verdict": "Replace sorry with `Nat.add_sub_of_le` (or click Show Solution), then Verify.",
+    "summary": "Click Verify (⌘↵) to see Lean flag sorry as incomplete, then complete the one-line proof for every len and mid."
+  }
+}

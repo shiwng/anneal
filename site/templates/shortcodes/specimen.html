@@ -1,0 +1,49 @@
+{#-
+Copyright 2026 The Fuchsia Authors
+
+Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+<LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+This file may not be copied, modified, or distributed except according to
+those terms.
+-#}
+{%- set spec = load_data(path="data/specimens/" ~ id ~ ".json") -%}
+{%- set widget_mode = mode | default(value="inline") -%}
+<anneal-specimen
+  class="specimen-card specimen-mode-{{ widget_mode }}"
+  specimen-id="{{ spec.id }}"
+  mode="{{ widget_mode }}"
+  data-engine="{{ spec.engine }}"
+  data-tier="{{ spec.tier }}"
+>
+  <div class="specimen-header">
+    <div class="specimen-title-group">
+      <span class="specimen-title">{{ spec.title }}</span>
+      <span class="specimen-badge specimen-tier-{{ spec.tier }}">{{ spec.evidence_label | default(value=spec.evidence_tier) }}</span>
+    </div>
+    {%- if spec.deep_link is defined and widget_mode == "inline" %}
+    <a class="specimen-deeplink" href="{{ get_url(path=spec.deep_link) }}">Open in Tour &rarr;</a>
+    {%- endif %}
+  </div>
+  {%- if spec.tabs is defined and spec.tabs.rust is defined %}
+  <div class="specimen-static-code">
+    <div class="specimen-plate-label">{{ spec.tabs.rust.label | default(value="Program (Rust · pre-captured MIR)") }}</div>
+    <pre><code>{{ spec.tabs.rust.code }}</code></pre>
+  </div>
+  {%- elif spec.lean is defined %}
+  <div class="specimen-static-code">
+    <div class="specimen-plate-label">Proof (Lean 4 · {{ spec.lean.filename | default(value="Proof.lean") }})</div>
+    <pre><code>{{ spec.lean.locked_preamble }}
+{{ spec.lean.editable_starter }}</code></pre>
+  </div>
+  {%- endif %}
+  {%- if spec.static_preview is defined %}
+  <div class="specimen-static-note">
+    <div class="specimen-verdict-line"><strong>{{ spec.static_preview.verdict }}</strong></div>
+    <p>{{ spec.static_preview.summary }}</p>
+  </div>
+  {%- endif %}
+  <noscript>
+    <p class="specimen-noscript">Enable JavaScript to run this specimen live in WebAssembly, or run <code>cargo anneal verify</code> locally.</p>
+  </noscript>
+</anneal-specimen>

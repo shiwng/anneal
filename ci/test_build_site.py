@@ -508,8 +508,14 @@ class AgentEntrypointsTests(unittest.TestCase):
             'title="LLM Documentation Index">'
         )
         for rel in ("site/templates/index.html",
-                    "site/templates/acknowledgments.html"):
+                    "site/templates/base.html"):
             self.assertIn(expected, (REPO_ROOT / rel).read_text(encoding="utf-8"))
+        self.assertIn(
+            '{% extends "base.html" %}',
+            (REPO_ROOT / "site/templates/acknowledgments.html").read_text(
+                encoding="utf-8"
+            ),
+        )
 
     def test_anneal_ci_tests_inputs_cover_build_site_repo_targets(self):
         cfg = tomllib.loads(
@@ -610,6 +616,8 @@ class RealZolaBuildTests(unittest.TestCase):
                         out_dir / "acknowledgments" / "index.html"
                     ).read_text(encoding="utf-8")
                     self.assertIn(f"{base_url}/acknowledgments/", idx)
+                    self.assertIn(f"{base_url}/blog/", idx)
+                    self.assertIn(f'href="{base_url}/blog/atom.xml"', idx)
                     self.assertIn(f'href="{base_url}/"', ack)
                     self.assertIn(
                         f'href="{base_url}/llms.txt"', idx
@@ -617,6 +625,23 @@ class RealZolaBuildTests(unittest.TestCase):
                     self.assertIn(
                         f'href="{base_url}/llms.txt"', ack
                     )
+                    self.assertTrue((out_dir / "blog" / "index.html").is_file())
+                    self.assertTrue((out_dir / "blog" / "atom.xml").is_file())
+                    self.assertTrue(
+                        (out_dir / "blog" / "hello-world" / "index.html").is_file()
+                    )
+                    self.assertTrue((out_dir / "play" / "index.html").is_file())
+                    self.assertTrue((out_dir / "tour" / "index.html").is_file())
+                    self.assertTrue((out_dir / "tour" / "all" / "index.html").is_file())
+                    self.assertTrue(
+                        (out_dir / "tour" / "catching-ub" / "index.html").is_file()
+                    )
+                    self.assertTrue(
+                        (out_dir / "tour" / "inside-a-proof" / "index.html").is_file()
+                    )
+                    self.assertTrue((out_dir / "specimens" / "index.json").is_file())
+                    self.assertIn(f"{base_url}/tour/", idx)
+                    self.assertNotIn("<script", idx)
                     self.assertEqual(ack.count("<h1>"), 1)
                     self.assertIn("𝔽₂", ack)
                     self.assertIn(

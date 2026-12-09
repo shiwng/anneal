@@ -1,0 +1,69 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "play-kernel-quorum",
+  "group": "Audit",
+  "title": "2-Kernel Proof Quorum (Red-Team Attacks)",
+  "engine": "kernel_quorum",
+  "tier": 1,
+  "evidence_tier": "kernel_quorum",
+  "evidence_note": "Replays exported Lean NDJSON proofs across two independent CIC kernels (con-ron + nanoda) and Stage-1 binding.",
+  "cli_hint": "cargo anneal verify --audit-kernels",
+  "tabs": {
+    "default": "rust",
+    "rust": {
+      "label": "Proof Artifact",
+      "source_ref": "Independent CIC Kernel Quorum (con-ron + nanoda + Stage-1)",
+      "code": "// Clean bitmask proof: exported NDJSON proof artifact verified\n// independently by both con-ron (v2 arena) and nanoda (v0.4.33).\ntheorem bitmask_clean : BitmaskSpec := by ...",
+      "ok_lines": [
+        3
+      ]
+    }
+  },
+  "variants": [
+    {
+      "id": "clean",
+      "label": "Clean proof (both kernels pass)",
+      "fixture_id": "bitmask_clean",
+      "ok_lines": [
+        3
+      ],
+      "expected_outcome": "verified"
+    },
+    {
+      "id": "sorryax",
+      "label": "Attack: Smuggle sorryAx",
+      "fixture_id": "a1_sorryax",
+      "code": "// Attack: proof artifact invokes Lean's sorryAx escape hatch.\n// Both con-ron and nanoda reject it (nanoda aborts isolated worker).",
+      "highlight_lines": [
+        1
+      ],
+      "expected_outcome": "rejected"
+    },
+    {
+      "id": "spoof_propext",
+      "label": "Attack: Spoof propext",
+      "fixture_id": "h1m_propext_spoof_min",
+      "code": "// Attack: declare `axiom propext : False`.\n// nanoda trusts axiom names alone; con-ron checks the exact\n// propext type shape and catches the spoof.",
+      "highlight_lines": [
+        1,
+        3
+      ],
+      "expected_outcome": "divergence"
+    },
+    {
+      "id": "zc03_swap",
+      "label": "Attack: Statement Swap",
+      "fixture_id": "zc03_stmt_swap",
+      "code": "// Attack: submit a valid proof of a different theorem.\n// Stage-1 structural claim binding rejects the swapped statement.",
+      "highlight_lines": [
+        1,
+        2
+      ],
+      "expected_outcome": "rejected"
+    }
+  ],
+  "static_preview": {
+    "verdict": "Clean passes both kernels; sorryAx, spoofed propext, and statement swap all fail closed.",
+    "summary": "Select an artifact above to replay it across independent kernels."
+  }
+}

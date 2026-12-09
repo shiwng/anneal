@@ -505,7 +505,9 @@ def main(argv: list[str] | None = None) -> int:
             s5_honest = wait_for_js(
                 cdp, sid,
                 "(() => { const p = document.querySelector('[data-role=\"boundary-pill\"]'); "
-                "return p && p.textContent === 'Verified' ? p.textContent : null; })()",
+                "const ex = document.querySelector('[data-role=\"extra-out\"]'); "
+                "return p && p.textContent === 'Verified' && ex && ex.textContent.includes('0 axioms') "
+                "? p.textContent : null; })()",
                 timeout_s=30,
             )
             # Incomplete (sorry) -> auto-verifies warm -> Assumed · Review
@@ -758,6 +760,26 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_s=90,
             )
             print(f"[PASS] Live Rust #950+#879 safe->unsafe wrapper: Check UB={lr_unreach_ub['pill']}, Verify={lr_unsafe_ver['pill']} ({lr_unsafe_ver['extra'].splitlines()[0]})")
+
+            # Switch to `lean-scratchpad` (0-axiom induction proof).
+            cdp.eval_js(sid, "(() => { const s = document.getElementById('play-example'); s.value = 'lean-scratchpad'; s.dispatchEvent(new Event('change')); })()")
+            wait_for_js(
+                cdp, sid,
+                "(() => { const b = document.querySelector('#play-specimen [data-act=\"verify-lean\"]'); "
+                "const h = document.querySelector('#play-specimen [data-role=\"cm-host\"]'); "
+                "return b && !b.disabled && h && h.textContent.includes('scratch_goal'); })()",
+                timeout_s=15,
+            )
+            cdp.eval_js(sid, "document.querySelector('#play-specimen [data-act=\"verify-lean\"]').click();")
+            lr_scr = wait_for_js(
+                cdp, sid,
+                "(() => { const p = document.querySelector('#play-specimen [data-role=\"boundary-pill\"]'); "
+                "const ex = document.querySelector('#play-specimen [data-role=\"extra-out\"]'); "
+                "return p && p.textContent === 'Verified' && ex && ex.textContent.includes('0 axioms') "
+                "? { pill: p.textContent, extra: ex.textContent } : null; })()",
+                timeout_s=30,
+            )
+            print(f"[PASS] Playground Lean scratchpad: {lr_scr['pill']} (0 axioms)")
 
             rss_final = _read_chrome_tree_rss_mb(cdp._proc.pid)
             assert_no_console_errors("/play/#s=live-arbitrary-rust")

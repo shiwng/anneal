@@ -1,0 +1,61 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "rust-soundness-specimen",
+  "group": "Soundness",
+  "title": "Why Anneal Checks MIR, Not Rust's Surface Type System",
+  "engine": "mir_eval",
+  "tier": 1,
+  "evidence_tier": "concrete_mir_eval",
+  "evidence_note": "Demonstrates operational MIR UB detection independent of rustc's borrow checker. Note: rust-lang/rust#25860 uses fn(...) pointers (not yet supported in Profile v2 capture); the StorageDead variant below runs the exact resulting MIR UB pattern live.",
+  "cli_hint": "cargo test -p anneal-mir-eval",
+  "tabs": {
+    "default": "rust",
+    "rust": {
+      "label": "Program (Rust / MIR UB)",
+      "source_ref": "StorageDead MIR UB (rust-lang/rust#25860 pattern) + zerocopy_08",
+      "badge": "Pinned rustc MIR",
+      "code": "// Safe-Rust compiler soundness bugs (e.g. rust-lang/rust#25860)\n// bypass rustc's borrow checker and lower to MIR that reads a stack\n// slot after `StorageDead`.\n//\n// Anneal does NOT trust rustc's borrow checker for soundness:\n// it checks operational MIR semantics directly.\n// (fn-pointer capture for verbatim #25860 is not yet in Profile v2;\n//  this specimen runs the exact StorageDead->read MIR UB live.)"
+    },
+    "mir": {
+      "label": "Compiler MIR",
+      "fixture_id": "ub_read_dead_local"
+    }
+  },
+  "variants": [
+    {
+      "id": "dead_local",
+      "label": "Read after StorageDead (UB)",
+      "fixture_id": "ub_read_dead_local",
+      "mode": "probe_all",
+      "highlight_lines": [
+        2,
+        3
+      ],
+      "expected_outcome": "ub"
+    },
+    {
+      "id": "zerocopy_oob",
+      "label": "rustc-accepted unsafe OOB (zerocopy_08)",
+      "fixture_id": "zerocopy_08",
+      "control": "slice_split",
+      "params": {
+        "bytes": [
+          10,
+          20,
+          30,
+          40
+        ],
+        "mid": 5
+      },
+      "code": "// rustc also accepts `unsafe` code whose preconditions are violated:\npub unsafe fn split_at_unchecked(self, mid: usize) -> (Self, Self) {\n    let len = self.len();\n    unsafe { (self.get_unchecked(..mid), self.get_unchecked(mid..len)) }\n}",
+      "highlight_lines": [
+        4
+      ],
+      "expected_outcome": "ub"
+    }
+  ],
+  "static_preview": {
+    "verdict": "UB CAUGHT on both StorageDead local read and out-of-bounds split_at_unchecked",
+    "summary": "Because Anneal evaluates lowered MIR operational semantics, neither borrow-checker soundness holes nor unsafe precondition bugs escape behind rustc's type checker."
+  }
+}

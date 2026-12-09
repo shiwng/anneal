@@ -1,0 +1,76 @@
+{#-
+Copyright 2026 The Fuchsia Authors
+
+Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+<LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+This file may not be copied, modified, or distributed except according to
+those terms.
+-#}
+{% extends "base.html" %}
+{% block title %}Complete Tour Monograph &middot; {{ config.title }}{% endblock %}
+{% block og_title %}Complete Tour Monograph · {{ config.title }}{% endblock %}
+{% block twitter_title %}Complete Tour Monograph · {{ config.title }}{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{{ get_url(path='css/specimen.css') }}">
+  <link rel="stylesheet" href="{{ get_url(path='css/tour.css') }}">
+{% endblock %}
+{% block body %}
+  {%- set tour_sec = get_section(path="tour/_index.md") -%}
+  {%- set stops = tour_sec.pages -%}
+  <header class="subpage-header">
+    <a class="back-link" href="{{ get_url(path='@/tour/_index.md') }}">&larr; tour cover</a>
+    <h1>{{ page.title }}</h1>
+    <p class="subpage-subtitle">Single-page printable edition of all six guided stops.</p>
+  </header>
+  <main class="prose-page">
+    {%- set_global stop_num = 0 -%}
+    {% for stop in stops %}
+      {% if stop.extra.specimen_id is defined %}
+        {%- set_global stop_num = stop_num + 1 -%}
+        {% set spec = load_data(path="data/specimens/" ~ stop.extra.specimen_id ~ ".json") %}
+        {% set scope_label = "Formal Proof" %}
+        {% if spec.scope_label is defined %}
+          {% set scope_label = spec.scope_label %}
+        {% elif spec.evidence_tier == "concrete_mir_eval" %}
+          {% set scope_label = "Bounded Check" %}
+        {% elif spec.evidence_tier == "receipt_audit" %}
+          {% set scope_label = "Receipt Audit" %}
+        {% elif spec.evidence_tier == "formal_check" %}
+          {% set scope_label = "Formal Check" %}
+        {% endif %}
+        <article class="tour-all-stop" id="{{ stop.slug }}">
+          <p class="tour-chapter-kicker">Stop {{ stop_num }} &middot; {{ stop.extra.chapter | default(value="Tour") }}</p>
+          <h2><a href="{{ stop.permalink }}">{{ stop.title }}</a></h2>
+          {{ stop.content | safe }}
+          <div class="specimen-card specimen-mode-inline">
+            <div class="specimen-header">
+              <div class="specimen-title-group">
+                <span class="specimen-title">{{ spec.title }}</span>
+                <span class="specimen-badge">{{ scope_label }}</span>
+              </div>
+              <a class="specimen-deeplink" href="{{ stop.permalink }}">Run interactively &rarr;</a>
+            </div>
+            {% if spec.tabs is defined and spec.tabs.rust is defined %}
+            <div class="specimen-static-code">
+              <pre><code>{{ spec.tabs.rust.code }}</code></pre>
+            </div>
+            {% elif spec.lean is defined %}
+            <div class="specimen-static-code">
+              <pre><code>{{ spec.lean.locked_preamble }}
+{{ spec.lean.editable_starter }}</code></pre>
+            </div>
+            {% endif %}
+            {% if spec.static_preview is defined %}
+            <div class="specimen-static-note">
+              <strong>{{ spec.static_preview.verdict }}</strong>
+              <p>{{ spec.static_preview.summary }}</p>
+            </div>
+            {% endif %}
+          </div>
+        </article>
+      {% endif %}
+    {% endfor %}
+  </main>
+  {% include "partials/colophon.html" %}
+{% endblock %}

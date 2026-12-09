@@ -1,0 +1,154 @@
+{#-
+Copyright 2026 The Fuchsia Authors
+
+Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+<LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+This file may not be copied, modified, or distributed except according to
+those terms.
+-#}
+{% extends "base.html" %}
+{% block title %}{{ page.title }} &middot; Tour &middot; {{ config.title }}{% endblock %}
+{% block og_title %}{{ page.title }} · Anneal Tour{% endblock %}
+{% block twitter_title %}{{ page.title }} · Anneal Tour{% endblock %}
+{% block body_class %}tour-body{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{{ get_url(path='css/specimen.css') }}">
+  <link rel="stylesheet" href="{{ get_url(path='css/tour.css') }}">
+{% endblock %}
+{% block body %}
+  {%- set tour_sec = get_section(path="tour/_index.md") -%}
+  {%- set all_pages = tour_sec.pages -%}
+  {%- set_global total_stops = 0 -%}
+  {%- set_global cur_idx = 0 -%}
+  {%- set_global prev_stop = false -%}
+  {%- set_global next_stop = false -%}
+  {%- set_global last_seen = false -%}
+  {%- set_global found_cur = false -%}
+  {%- for p in all_pages -%}
+    {%- if p.extra.specimen_id is defined -%}
+      {%- if found_cur and not next_stop -%}
+        {%- set_global next_stop = p -%}
+      {%- endif -%}
+      {%- if p.permalink == page.permalink -%}
+        {%- set_global cur_idx = total_stops -%}
+        {%- set_global prev_stop = last_seen -%}
+        {%- set_global found_cur = true -%}
+      {%- endif -%}
+      {%- set_global last_seen = p -%}
+      {%- set_global total_stops = total_stops + 1 -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {%- set spec = load_data(path="data/specimens/" ~ page.extra.specimen_id ~ ".json") -%}
+
+  <script>document.body.setAttribute("data-mobile-pane", "guide");</script>
+
+  <header class="tour-topbar">
+    <a class="tour-back" href="{{ get_url(path='@/_index.md') }}">&larr; anneal</a>
+
+    <details class="tour-toc-details">
+      <summary>Stop {{ cur_idx + 1 }} of {{ total_stops }} &middot; {{ page.title }} &#9662;</summary>
+      <div class="tour-toc-drawer">
+        <h2>Interactive Tour</h2>
+        <ol>
+          {%- set_global toc_num = 0 -%}
+          {% for s in all_pages %}
+          {% if s.extra.specimen_id is defined %}
+          {%- set_global toc_num = toc_num + 1 -%}
+          <li>
+            <a class="toc-entry{% if s.permalink == page.permalink %} is-current{% endif %}"
+               href="{{ s.permalink }}"
+               data-tour-soft="1"
+               data-specimen-id="{{ s.extra.specimen_id }}">
+              <span class="tour-dot" aria-hidden="true">&#9675;</span>
+              <span class="toc-title">{{ toc_num }}. {{ s.title }}</span>
+              <span class="toc-leader" aria-hidden="true"></span>
+              <span class="toc-page">{{ s.extra.chapter | default(value="") }}</span>
+            </a>
+          </li>
+          {% endif %}
+          {% endfor %}
+        </ol>
+        <div class="tour-toc-footer">
+          <a href="{{ get_url(path='tour/all/') }}">Read all stops on one page &rarr;</a>
+        </div>
+      </div>
+    </details>
+
+    <nav class="tour-nav-controls" aria-label="Stop navigation">
+      {% if prev_stop %}
+      <a class="tour-nav-link" href="{{ prev_stop.permalink }}" data-tour-soft="1" data-tour-prev="1">&larr; Prev</a>
+      {% else %}
+      <span class="tour-nav-link is-disabled" aria-disabled="true">&larr; Prev</span>
+      {% endif %}
+      {% if next_stop %}
+      <a class="tour-nav-link" href="{{ next_stop.permalink }}" data-tour-soft="1" data-tour-next="1">Next &rarr;</a>
+      {% else %}
+      <a class="tour-nav-link" href="{{ get_url(path='@/play/_index.md') }}">Playground &rarr;</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  <div class="tour-split">
+    <section class="tour-prose-pane" aria-label="Guide">
+      <article class="tour-prose">
+        <p class="tour-chapter-kicker">Stop {{ cur_idx + 1 }} of {{ total_stops }} &middot; {{ page.extra.chapter | default(value="Tour") }}</p>
+        <h1>{{ page.title }}</h1>
+        {{ page.content | safe }}
+        <nav class="tour-prose-footer" aria-label="Adjacent stops">
+          <div>
+            {% if prev_stop %}
+            <a href="{{ prev_stop.permalink }}" data-tour-soft="1">&larr; {{ prev_stop.title }}</a>
+            {% else %}
+            <a href="{{ get_url(path='@/tour/_index.md') }}">&larr; Tour Cover</a>
+            {% endif %}
+          </div>
+          <div>
+            {% if next_stop %}
+            <a href="{{ next_stop.permalink }}" data-tour-soft="1">{{ next_stop.title }} &rarr;</a>
+            {% else %}
+            <a href="{{ get_url(path='@/play/_index.md') }}">Open Playground &rarr;</a>
+            {% endif %}
+          </div>
+        </nav>
+      </article>
+    </section>
+
+    <section class="tour-workbench-pane" aria-label="Interactive Workbench">
+      <anneal-specimen
+        id="tour-specimen"
+        class="specimen-mode-tour"
+        specimen-id="{{ spec.id }}"
+        mode="tour"
+        data-engine="{{ spec.engine }}"
+      >
+        {% if spec.tabs is defined and spec.tabs.rust is defined %}
+        <div class="specimen-static-code">
+          <pre><code>{{ spec.tabs.rust.code }}</code></pre>
+        </div>
+        {% elif spec.lean is defined %}
+        <div class="specimen-static-code">
+          <pre><code>{{ spec.lean.locked_preamble }}
+{{ spec.lean.editable_starter }}</code></pre>
+        </div>
+        {% endif %}
+        {% if spec.static_preview is defined %}
+        <div class="specimen-static-note">
+          <strong>{{ spec.static_preview.verdict }}</strong>
+          <p>{{ spec.static_preview.summary }}</p>
+        </div>
+        {% endif %}
+        <noscript>
+          <p class="specimen-noscript">Enable JavaScript to run this stop interactively in WebAssembly.</p>
+        </noscript>
+      </anneal-specimen>
+    </section>
+  </div>
+
+  <div class="tour-mobile-toggle" role="group" aria-label="Switch pane">
+    <button type="button" data-pane="guide" aria-pressed="true">Guide</button>
+    <button type="button" data-pane="workbench" aria-pressed="false">Workbench</button>
+  </div>
+
+  <script type="module" src="{{ get_url(path='js/tour.js') }}"></script>
+{% endblock %}

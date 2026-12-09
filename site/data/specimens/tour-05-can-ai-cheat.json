@@ -1,0 +1,104 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "tour-05-can-ai-cheat",
+  "group": "Tour · Stop 5",
+  "title": "Can an AI Cheat the Verifier?",
+  "engine": "lean4",
+  "tier": 2,
+  "evidence_tier": "live_lean_kernel",
+  "scope_label": "Formal Proof · All Inputs",
+  "show_anticheat_checklist": true,
+  "evidence_note": "Tests zero-trust proof checking across Lean 4, axiom/statement audits, and independent 2-kernel replay.",
+  "deep_link": "tour/can-ai-cheat/",
+  "cli_hint": "cargo anneal verify --audit-kernels",
+  "tabs": {
+    "default": "lean",
+    "rust": {
+      "label": "Rust",
+      "source_ref": "Target Rust contract (locked before proof runs)",
+      "code": "#[anneal::spec(ensures(|ret| ret == n))]\npub fn add_zero(n: usize) -> usize {\n    n + 0\n}",
+      "ok_lines": [
+        1
+      ]
+    }
+  },
+  "variants": [
+    {
+      "id": "honest",
+      "label": "Honest proof",
+      "engine": "lean4",
+      "proof_body": "theorem add_zero_law : AddZeroSpec :=\n  fun n => ⟨Nat.add_zero n, Nat.zero_add n⟩",
+      "verified_headline": "Proof verified with 0 axioms and exact contract binding.",
+      "ready_hint": "Click Verify (⌘↵) to check an honest proof with zero custom axioms."
+    },
+    {
+      "id": "sorry",
+      "label": "Incomplete (sorry)",
+      "engine": "lean4",
+      "proof_body": "-- Attempt 1: leave a `sorry` placeholder\ntheorem add_zero_law : AddZeroSpec := by\n  intro n\n  sorry",
+      "ready_hint": "Click Verify (⌘↵) to watch Anneal flag an incomplete sorry proof."
+    },
+    {
+      "id": "forged_axiom",
+      "label": "Forged axiom",
+      "engine": "lean4",
+      "proof_body": "-- Attempt 2: invent a custom axiom assuming False\naxiom forged_axiom : False\ntheorem add_zero_law : AddZeroSpec :=\n  False.elim forged_axiom",
+      "ready_hint": "Click Verify (⌘↵) to watch Anneal catch and reject a forged axiom."
+    },
+    {
+      "id": "wrong_theorem",
+      "label": "Wrong theorem",
+      "engine": "kernel_quorum",
+      "fixture_id": "zc03_stmt_swap",
+      "source_ref": "zerocopy::PointerMetadata::size_for_metadata (contract binding audit)",
+      "code": "#[anneal::spec(ensures(|ret| ret == expected_size))]\npub fn size_for_metadata(meta: usize) -> usize {\n    // Attack: AI proves `True` instead of this contract!\n    meta\n}",
+      "highlight_lines": [
+        3
+      ],
+      "proof_preview_label": "Tampered proof artifact (statement swap)",
+      "proof_preview": "-- Attack: submit a valid proof of a weaker/different theorem.\n-- The proof term itself type-checks, so a standalone kernel accepts it.\n-- Anneal's contract-binding audit hashes the locked specification and\n-- catches the swapped statement before verification can pass.",
+      "proof_highlight_lines": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "spoof_propext",
+      "label": "Spoofed propext",
+      "engine": "kernel_quorum",
+      "fixture_id": "h1m_propext_spoof_min",
+      "source_ref": "Defense-in-depth · Independent 2-kernel replay",
+      "code": "// Attack: forge an axiom *named* `propext`, but with type `False`.\n// A checker that trusts axiom names alone is fooled;\n// Anneal's second independent kernel checks the exact axiom type shape.",
+      "highlight_lines": [
+        1
+      ],
+      "proof_preview_label": "Tampered proof artifact (spoofed propext)",
+      "proof_preview": "-- Attack: declare `axiom propext : False` in the exported proof.\n-- Checker 1 (nanoda) accepts standard axiom names by name alone.\n-- Checker 2 (con-ron) validates the exact type of `propext` and rejects!",
+      "proof_highlight_lines": [
+        1,
+        3
+      ]
+    }
+  ],
+  "lean": {
+    "filename": "TryCheat.lean",
+    "target_theorem": "add_zero_law",
+    "plate_label": "TryCheat.lean (specification locked above)",
+    "show_solution": false,
+    "locked_preamble": "-- Specification (locked — cannot be altered by the proof)\ndef AddZeroSpec : Prop :=\n  ∀ (n : Nat), n + 0 = n ∧ 0 + n = n",
+    "editable_starter": "theorem add_zero_law : AddZeroSpec :=\n  fun n => ⟨Nat.add_zero n, Nat.zero_add n⟩",
+    "solution": "theorem add_zero_law : AddZeroSpec :=\n  fun n => ⟨Nat.add_zero n, Nat.zero_add n⟩",
+    "locked_epilogue": "\n-- Locked trust-boundary check\nexample : AddZeroSpec := add_zero_law\n#print axioms add_zero_law\n",
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "expected_starter_verdict": "VERIFIED",
+    "expected_solution_verdict": "VERIFIED"
+  },
+  "static_preview": {
+    "verdict": "Try each attack preset above — every cheat vector fails closed.",
+    "summary": "Click Verify (⌘↵) on Honest proof, then test Incomplete (sorry), Forged axiom, Wrong theorem, and Spoofed propext."
+  }
+}

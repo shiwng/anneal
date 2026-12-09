@@ -1,0 +1,59 @@
+{#-
+Copyright 2026 The Fuchsia Authors
+
+Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+<LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+This file may not be copied, modified, or distributed except according to
+those terms.
+-#}
+{% extends "base.html" %}
+{% block title %}{{ section.title }} &middot; {{ config.title }}{% endblock %}
+{% block og_title %}{{ section.title }} · {{ config.title }}{% endblock %}
+{% block twitter_title %}{{ section.title }} · {{ config.title }}{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{{ get_url(path='css/specimen.css') }}">
+  <link rel="stylesheet" href="{{ get_url(path='css/tour.css') }}">
+{% endblock %}
+{% block body %}
+  <header class="subpage-header">
+    <a class="back-link" href="{{ get_url(path='@/_index.md') }}">&larr; anneal</a>
+    <h1>{{ section.title }}</h1>
+    <p class="subpage-subtitle">{{ section.description }}</p>
+  </header>
+  <main class="prose-page">
+    {{ section.content | safe }}
+    {% set stops = section.pages %}
+    {% set first_stop = stops | first %}
+    <div class="tour-index-cta">
+      {% if first_stop %}
+      <a class="tour-cta-primary" href="{{ first_stop.permalink }}">Start Stop 1 &rarr;</a>
+      {% endif %}
+      <a href="{{ get_url(path='@/play/_index.md') }}">Open Playground</a>
+    </div>
+    <nav class="toc" style="max-width:none" aria-label="Tour stops">
+      <h2 style="text-align:left">Contents</h2>
+      <ol>
+        {%- set_global stop_num = 0 -%}
+        {% for stop in stops %}
+        {% if stop.extra.specimen_id is defined %}
+        {%- set_global stop_num = stop_num + 1 -%}
+        <li>
+          <a class="toc-entry" href="{{ stop.permalink }}">
+            <span class="toc-title">
+              {{ stop_num }}. {{ stop.title }}
+            </span>
+            <span class="toc-leader" aria-hidden="true"></span>
+            <span class="toc-page">{{ stop.extra.read_time | default(value=stop.extra.chapter | default(value="")) }}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% endfor %}
+      </ol>
+      <p style="margin-top:1.1rem;text-align:right;font-size:0.94rem;font-style:italic">
+        <a href="{{ get_url(path='tour/all/') }}">Read all stops on one page &rarr;</a>
+      </p>
+    </nav>
+  </main>
+  {% include "partials/colophon.html" %}
+{% endblock %}

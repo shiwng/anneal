@@ -1,0 +1,68 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "tour-02-three-ingredients",
+  "group": "Tour · Stop 2",
+  "title": "Three Ingredients & The Receipt",
+  "engine": "receipt",
+  "tier": 1,
+  "evidence_tier": "receipt_audit",
+  "evidence_note": "Validates Receipt Schema v3 and trust-boundary diffs via cargo_anneal::core::inspect.",
+  "deep_link": "tour/three-ingredients-and-receipt/",
+  "cli_hint": "cargo anneal verify --manifest-path Cargo.toml && cargo anneal inspect receipt.json",
+  "tabs": {
+    "default": "rust",
+    "rust": {
+      "label": "Rust",
+      "source_ref": "zerocopy::PointerMetadata::from_elem_count",
+      "code": "#[anneal::spec(ensures(|ret| ret == elems))]\npub fn from_elem_count(elems: usize) -> usize {\n    elems\n}",
+      "ok_lines": [
+        1
+      ]
+    },
+    "mir": {
+      "label": "Compiler MIR",
+      "fixture_id": "zerocopy_01"
+    }
+  },
+  "variants": [
+    {
+      "id": "clean",
+      "label": "Clean run",
+      "engine": "receipt",
+      "fixture_id": "receipt_clean",
+      "mir_fixture_id": "zerocopy_01",
+      "ok_lines": [
+        1
+      ]
+    },
+    {
+      "id": "tainted",
+      "label": "Run with assumptions",
+      "engine": "receipt",
+      "fixture_id": "receipt_tainted",
+      "mir_fixture_id": "zerocopy_01",
+      "source_ref": "zerocopy (built with unstable features enabled)",
+      "code": "#![feature(doc_cfg, specialization)]\n\n#[anneal::spec(ensures(|ret| ret == elems))]\npub fn from_elem_count(elems: usize) -> usize {\n    elems\n}",
+      "highlight_lines": [
+        1
+      ]
+    },
+    {
+      "id": "pr_diff",
+      "label": "PR diff: Clean -> Assumed",
+      "engine": "receipt_diff",
+      "base_fixture_id": "receipt_clean",
+      "head_fixture_id": "receipt_tainted",
+      "mir_fixture_id": "zerocopy_01",
+      "source_ref": "PR diff · lib.rs",
+      "code": "+ #![feature(doc_cfg, specialization)]\n\n  #[anneal::spec(ensures(|ret| ret == elems))]\n  pub fn from_elem_count(elems: usize) -> usize {\n      elems\n  }",
+      "highlight_lines": [
+        1
+      ]
+    }
+  ],
+  "static_preview": {
+    "verdict": "Verified (clean) vs. Assumed · Review Needed (new assumptions flagged)",
+    "summary": "Toggle between a clean receipt, one with explicit assumptions, and a PR receipt diff."
+  }
+}

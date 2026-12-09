@@ -1,0 +1,32 @@
+{
+  "schema": "anneal-specimen/1",
+  "id": "play-lean-scratchpad",
+  "group": "Lean 4",
+  "title": "Freeform Lean 4 v4.35.0 Scratchpad (51-module foundation)",
+  "engine": "lean4",
+  "tier": 2,
+  "evidence_tier": "live_lean_kernel",
+  "evidence_note": "Runs real Lean 4 v4.35.0 WebAssembly (51-module foundation pack: exact, rfl, simp, decide, induction — no omega/grind).",
+  "cli_hint": "cargo anneal init --standalone && cargo anneal verify",
+  "lean": {
+    "filename": "Scratchpad.lean",
+    "target_theorem": "scratch_goal",
+    "locked_preamble": "-- Verified foundation tactics: exact, rfl, simp, decide, induction\ndef ScratchSpec : Prop := ∀ (xs ys : List Nat), (xs ++ ys).length = xs.length + ys.length",
+    "editable_starter": "theorem scratch_goal : ScratchSpec := by\n  intro xs ys\n  induction xs with\n  | nil => exact (Nat.zero_add _).symm\n  | cons _ tl ih =>\n    exact (congrArg Nat.succ ih).trans (Nat.succ_add _ _).symm",
+    "solution": "theorem scratch_goal : ScratchSpec := by\n  intro xs ys\n  induction xs with\n  | nil => exact (Nat.zero_add _).symm\n  | cons _ tl ih =>\n    exact (congrArg Nat.succ ih).trans (Nat.succ_add _ _).symm",
+    "sorry_cheat": "theorem scratch_goal : ScratchSpec := by\n  sorry",
+    "axiom_cheat": "axiom forged_truth : False\ntheorem scratch_goal : ScratchSpec := False.elim forged_truth",
+    "locked_epilogue": "\nexample : ScratchSpec := scratch_goal\n#print axioms scratch_goal\n",
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "expected_starter_verdict": "VERIFIED",
+    "expected_solution_verdict": "VERIFIED"
+  },
+  "static_preview": {
+    "verdict": "VERIFIED (0 axioms) via structural induction",
+    "summary": "Write and check arbitrary Lean 4 proofs over the 51-module foundation pack with automatic #print axioms auditing."
+  }
+}
