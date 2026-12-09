@@ -1,0 +1,137 @@
+{
+  "schema_version": 5,
+  "compiler": {
+    "commit": "f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1",
+    "version": "1.98.0-nightly (f8a08b688 2026-05-30)",
+    "sysroot": "/sysroot",
+    "rustc_sha256": "34dfb2ba46cb0a87e7059f484cdfc1d2928df449144acdbc57c8811be9aa41d1",
+    "driver": {
+      "linkage": "dynamic_dso",
+      "driver_sha256": "1f3ac5968782c12fbf9df6701ed5915242abb8455044e5dac8ab2a68fd155547",
+      "dso_digests": {
+        "libLLVM.so.22.1-rust-1.98.0-nightly": "10b13617cc45091d9707991b67fda2993cbaece5c55165a9d055d0403233d481",
+        "librustc_driver-5d5a3c5207375ffc.so": "1f3ac5968782c12fbf9df6701ed5915242abb8455044e5dac8ab2a68fd155547"
+      }
+    }
+  },
+  "configuration": {
+    "crate_root": "lib.rs",
+    "crate_name": "zerocopy_elem",
+    "crate_type": "lib",
+    "panic": "abort",
+    "edition": "2024",
+    "target": "x86_64-unknown-linux-gnu",
+    "cfg": [],
+    "env": {},
+    "opt_level": 0,
+    "debug_assertions": false,
+    "overflow_checks": false,
+    "mir_preserve_ub": true,
+    "pointer_bits": 64,
+    "endian": "little",
+    "declared_source_files": [
+      "lib.rs"
+    ]
+  },
+  "source_files": [
+    {
+      "path": "lib.rs",
+      "sha256": "c816c1412872fd6bac1124283ebf19096964c038652863a376efd4827e92771d",
+      "read_kind": "text"
+    }
+  ],
+  "census": [
+    {
+      "def_id": 0,
+      "path": "",
+      "kind": "Mod",
+      "has_body": false,
+      "selected": false,
+      "required": false
+    },
+    {
+      "def_id": 1,
+      "path": "core",
+      "kind": "ExternCrate",
+      "has_body": false,
+      "selected": false,
+      "required": false
+    },
+    {
+      "def_id": 2,
+      "path": "{use#0}",
+      "kind": "Use",
+      "has_body": false,
+      "selected": false,
+      "required": false
+    },
+    {
+      "def_id": 3,
+      "path": "from_elem_count",
+      "kind": "Fn",
+      "has_body": true,
+      "selected": true,
+      "required": true
+    }
+  ],
+  "selected": [
+    {
+      "def_id": 3,
+      "path": "from_elem_count",
+      "body_index": 0
+    }
+  ],
+  "unsupported": [],
+  "program": {
+    "scope": {
+      "kind": "selected_unit",
+      "roots": [
+        "from_elem_count"
+      ]
+    },
+    "overflow_checks": false,
+    "panic": "abort",
+    "has_local_panic_handler": false,
+    "mir_profile_version": 1,
+    "bodies": [
+      {
+        "arg_count": 1,
+        "is_unsafe": false,
+        "local_tys": [
+          {
+            "kind": "int",
+            "width": "isize",
+            "signed": false
+          },
+          {
+            "kind": "int",
+            "width": "isize",
+            "signed": false
+          }
+        ],
+        "blocks": [
+          {
+            "statements": [
+              {
+                "kind": "assign",
+                "local": 0,
+                "value": {
+                  "kind": "use",
+                  "operand": {
+                    "kind": "copy",
+                    "local": 1
+                  },
+                  "with_retag": true
+                }
+              }
+            ],
+            "terminator": {
+              "kind": "ret"
+            }
+          }
+        ],
+        "identity": "rust-path-v1::from_elem_count"
+      }
+    ]
+  }
+}

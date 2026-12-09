@@ -1,0 +1,158 @@
+{
+  "schema_version": 3,
+  "status": "crate_verified",
+  "taint_reasons": [],
+  "elaboration_sandbox": "linux_bwrap",
+  "experimental": false,
+  "request_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "capture_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "capture_binary_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "toolchain_identity": {
+    "sha256_locked": [
+      "Lean executable in foundation-lock.json"
+    ],
+    "sha256_recorded": [
+      "capture executable as capture_binary_sha256"
+    ],
+    "unhashed": [
+      "Rust compiler and sysroot"
+    ]
+  },
+  "model_manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "specification_manifest_version": 2,
+  "specification_manifest_sha256": "05782228ea865e9ed1875701adf96679bf68b136aec9dd077fa4e14388e4d9fc",
+  "correspondence_provenance": {
+    "schema_version": 1,
+    "upstream_repository": "https://github.com/proofs-rs/lean-miri",
+    "upstream_commit": "c92d1d97",
+    "upstream_lean_toolchain": "leanprover/lean4:v4.34.1",
+    "build_lean_toolchain": "leanprover/lean4:v4.34.1",
+    "upstream_pin_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sysroot_foundation_manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "patched_files": [],
+    "minirust_upstream": {
+      "upstream_repository": "https://github.com/minirust/minirust",
+      "upstream_commit": "d821c6e3a3d358fa8a556774dc12b4aa5d0d65ed",
+      "upstream_pin_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tarball_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "file_count": 2,
+      "files": {
+        "README.md": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "spec/mem/basic.md": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "correspondence_adapters": {},
+    "correspondence_proofs": {},
+    "trusted_lean": {},
+    "note": "pass2"
+  },
+  "scope": {
+    "kind": "crate"
+  },
+  "selected": [
+    {
+      "def_id": 0,
+      "path": "zerocopy::PointerMetadata::from_elem_count",
+      "body_index": 0
+    }
+  ],
+  "census": [
+    {
+      "def_id": 0,
+      "path": "zerocopy::PointerMetadata::from_elem_count",
+      "kind": "fn",
+      "has_body": true,
+      "selected": true,
+      "required": true
+    }
+  ],
+  "sources": [
+    {
+      "relative_path": "lib.rs",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "configuration": {
+    "crate_root": "lib.rs",
+    "crate_name": "zerocopy",
+    "crate_type": "lib",
+    "panic": "unwind",
+    "edition": "2024",
+    "target": "x86_64-unknown-linux-gnu",
+    "cfg": [],
+    "env": {},
+    "opt_level": 0,
+    "debug_assertions": false,
+    "overflow_checks": true,
+    "mir_preserve_ub": true,
+    "pointer_bits": 64,
+    "endian": "little",
+    "declared_source_files": [
+      "lib.rs"
+    ]
+  },
+  "audit": {
+    "theorem": "Proof.verify",
+    "canonicalRoot": "Trusted.MirSemantics.CrateTheorem",
+    "subject": "Captured.program",
+    "specification": "Spec.specs",
+    "graph": {
+      "Init.Prelude": []
+    },
+    "expected": "Expected.claim",
+    "axioms": [
+      "propext"
+    ],
+    "sorryDeclarations": [],
+    "replay": true,
+    "exactType": true,
+    "replayedDeclarations": 42,
+    "checkedAlternateProofs": 0,
+    "subjectClosure": [
+      {
+        "name": "Captured.program",
+        "module": "Captured"
+      }
+    ],
+    "modelClosure": [
+      {
+        "name": "Trusted.MirSemantics.CrateTheorem",
+        "module": "Trusted.MirSemantics"
+      }
+    ],
+    "specificationClosure": [
+      {
+        "name": "Spec.specs",
+        "module": "Spec"
+      }
+    ],
+    "bindings": {
+      "requestSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "captureSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelManifestSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "specificationManifestSha256": "05782228ea865e9ed1875701adf96679bf68b136aec9dd077fa4e14388e4d9fc"
+    },
+    "sources": [
+      {
+        "module": "Spec",
+        "role": "specification",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "moduleIdentities": {},
+    "toolchain": "leanprover/lean4:v4.34.1"
+  },
+  "timing_ms": {
+    "capture": 12,
+    "proof_and_audit": 34,
+    "total": 46
+  },
+  "assumptions": [
+    "faithful pinned compiler capture"
+  ],
+  "deferred": [
+    "complete review-surface reporting"
+  ],
+  "spec_warnings": []
+}

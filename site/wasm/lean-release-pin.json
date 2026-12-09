@@ -1,0 +1,78 @@
+{
+  "schema": "anneal-lean-release-pin/1",
+  "release_tag": "wasm-lean-v4.35.0-r1",
+  "repository": "google/anneal",
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "shared_array_buffer": false,
+  "assets": {
+    "lean_wasm": {
+      "asset_name": "lean-v4.35.0.wasm.gz.bin",
+      "bytes_gz": 20095854,
+      "bytes_raw": 128998724,
+      "sha256_gz": "831bd50cb2faab267fcf376e35f5eb61db293d53d2c5068dbac8ac41a21f1e24",
+      "sha256_raw": "1ec64b2bba1094dad8b5f1f458ef9654eede02f5f1f0d023307344bae245eb4e"
+    },
+    "foundation_pack": {
+      "asset_name": "lean-foundation-v4.35.0.anol1.gz.bin",
+      "modules_count": 51,
+      "files_packed": 156,
+      "bytes_gz": 9961241,
+      "bytes_raw": 25594122,
+      "sha256_gz": "f4d6a44967813734f8ec45808d68f22820a78bb108c09e0dd3d4fc6f08802f78",
+      "sha256_raw": "67f0380ab446d90dbc9489f18f46ca9e127258fc978467e26e38e57f67643a1c"
+    },
+    "lean_runtime_js": {
+      "asset_name": "lean-runtime.js",
+      "bytes": 510179,
+      "sha256": "d63771be980c492b0ffc943947dc59b03e7d3cab23939b73ddb06483af678dd7"
+    }
+  },
+  "overlays": {
+    "foundation_ir": {
+      "asset_name": "lean-foundation-ir-v4.35.0.anol1.gz.bin",
+      "modules_count": 51,
+      "files_packed": 104,
+      "bytes_gz": 1096482,
+      "bytes_raw": 3493484,
+      "sha256_gz": "f847a87ab304ba22626f01246e2aaffcb63d2f69988a3e0c18b9de64a5e0a7ad",
+      "sha256_raw": "d5daa3586258dab87a7e5ad21fe7bafb6bbc5c08e98fdfb20c4be74469a5e9d7"
+    },
+    "trusted": {
+      "asset_name": "lean-trusted-v4.35.0.anol1.gz.bin",
+      "modules_count": 35,
+      "files_packed": 175,
+      "bytes_gz": 8801989,
+      "bytes_raw": 21021509,
+      "sha256_gz": "887354becf5bc4c3fcb7d9bfd74049644ca254025245ca258fb7a2ae22ab214f",
+      "sha256_raw": "fa4bada5a4ba4848998bd8470a783ccf802753e6c00a5bbbf3406062adf59c4d"
+    }
+  },
+  "rustc_wasm": {
+    "toolchain": "nightly-2026-05-31 (f8a08b688 2026-05-30)",
+    "target": "x86_64-unknown-linux-gnu",
+    "shared_array_buffer": false,
+    "assets": {
+      "capture_wasm": {
+        "asset_name": "anneal-rustc-capture-v1.98.0-nightly.wasm.gz.bin",
+        "bytes_gz": 10141065,
+        "bytes_raw": 28826223,
+        "sha256_gz": "425b58ca69d07e2f5fa461741b142905b0f9db1249606d20f742bed1b6f5badb",
+        "sha256_raw": "663c0b39ea0d004b9bba2e5cd70355c9f2a2cf1595c4bd22770457d4b036c869"
+      },
+      "sysroot_core": {
+        "asset_name": "libcore-x86_64-v1.98.0-nightly.rmeta.gz.bin",
+        "bytes_gz": 16480554,
+        "bytes_raw": 60399533,
+        "sha256_gz": "a9c27ad62c9adcfbf30ea7eae255c784d38abf65e12094de75fcf6860986bab9",
+        "sha256_raw": "a3f4c63218649c474b3f7d4f15e99f9f6f1e526e9c7f8ed9e3265f1820d74662"
+      },
+      "sysroot_compiler_builtins": {
+        "asset_name": "libcompiler_builtins-x86_64-v1.98.0-nightly.rmeta.gz.bin",
+        "bytes_gz": 448,
+        "bytes_raw": 1012,
+        "sha256_gz": "c8c09a9f2cf7d9844f4fff0fec738e97bb7a3e9d5c2ec733605c664e1bced35f",
+        "sha256_raw": "e1b0256714ef3407d0e9478c356c2aae49f03aa40a5e0ff172a4fa736fe8ea2f"
+      }
+    }
+  }
+}

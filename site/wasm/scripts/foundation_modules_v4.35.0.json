@@ -1,0 +1,231 @@
+{
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "axioms": [
+    [
+      "Classical.choice",
+      "Init.Prelude"
+    ],
+    [
+      "Quot.sound",
+      "Init.Prelude"
+    ],
+    [
+      "propext",
+      "Init.Core"
+    ]
+  ],
+  "graph": {
+    "Init.BinderNameHint": [
+      "Init.Prelude",
+      "Init.Tactics"
+    ],
+    "Init.Coe": [
+      "Init.Prelude"
+    ],
+    "Init.Control.Basic": [
+      "Init.BinderNameHint",
+      "Init.Core"
+    ],
+    "Init.Control.Do": [
+      "Init.Control.Except",
+      "Init.Control.Option"
+    ],
+    "Init.Control.Except": [
+      "Init.Control.Basic",
+      "Init.Control.Id"
+    ],
+    "Init.Control.Id": [
+      "Init.Control.MonadAttach"
+    ],
+    "Init.Control.MonadAttach": [
+      "Init.Core"
+    ],
+    "Init.Control.Option": [
+      "Init.Control.MonadAttach",
+      "Init.Data.Option.Basic"
+    ],
+    "Init.Control.State": [
+      "Init.Control.Except"
+    ],
+    "Init.Conv": [
+      "Init.Meta",
+      "Init.Tactics"
+    ],
+    "Init.Core": [
+      "Init.SizeOf",
+      "Init.Tactics"
+    ],
+    "Init.Data.Array.Basic": [
+      "Init.Control.Do",
+      "Init.Data.Array.Set",
+      "Init.Data.List.ToArrayImpl",
+      "Init.GetElem",
+      "Init.MetaTypes",
+      "Init.WF",
+      "Init.WFTactics"
+    ],
+    "Init.Data.Array.GetLit": [
+      "Init.Data.Array.Basic",
+      "Init.GetElem"
+    ],
+    "Init.Data.Array.Set": [
+      "Init.Tactics"
+    ],
+    "Init.Data.BitVec.BasicAux": [
+      "Init.Data.Nat.Basic",
+      "Init.Grind.Tactics"
+    ],
+    "Init.Data.ByteArray.Bootstrap": [
+      "Init.Data.List.Basic"
+    ],
+    "Init.Data.Cast": [
+      "Init.Coe"
+    ],
+    "Init.Data.Char.Basic": [
+      "Init.Data.Nat.Div.Basic",
+      "Init.Data.UInt.BasicAux"
+    ],
+    "Init.Data.Fin.Basic": [
+      "Init.Data.Nat.Basic",
+      "Init.Data.Nat.Bitwise.Basic",
+      "Init.Data.Nat.Div.Basic"
+    ],
+    "Init.Data.Format.Basic": [
+      "Init.Control.State",
+      "Init.Data.Int.Basic",
+      "Init.Data.Nat.Bitwise.Basic",
+      "Init.Data.String.Bootstrap"
+    ],
+    "Init.Data.Int.Basic": [
+      "Init.Data.Cast",
+      "Init.Data.Nat.Basic"
+    ],
+    "Init.Data.List.Basic": [
+      "Init.Data.List.Notation",
+      "Init.Data.Nat.Basic",
+      "Init.Data.Zero",
+      "Init.Grind.Tactics",
+      "Init.SimpLemmas"
+    ],
+    "Init.Data.List.Notation": [
+      "Init.Grind.Tactics",
+      "Init.Notation"
+    ],
+    "Init.Data.List.ToArrayImpl": [
+      "Init.Data.List.Basic",
+      "Init.Prelude"
+    ],
+    "Init.Data.Nat.Basic": [
+      "Init.Data.NeZero",
+      "Init.Grind.Tactics",
+      "Init.SimpLemmas"
+    ],
+    "Init.Data.Nat.Bitwise.Basic": [
+      "Init.Data.Nat.Div.Basic",
+      "Init.Grind.Tactics",
+      "Init.MetaTypes",
+      "Init.WFTactics"
+    ],
+    "Init.Data.Nat.Div.Basic": [
+      "Init.Data.NeZero",
+      "Init.MetaTypes",
+      "Init.WF",
+      "Init.WFTactics"
+    ],
+    "Init.Data.NeZero": [
+      "Init.Core",
+      "Init.Data.Zero"
+    ],
+    "Init.Data.Option.Basic": [
+      "Init.Control.Basic",
+      "Init.Grind.Tactics"
+    ],
+    "Init.Data.Repr": [
+      "Init.Control.Id",
+      "Init.Data.Char.Basic",
+      "Init.Data.Format.Basic",
+      "Init.Data.UInt.BasicAux"
+    ],
+    "Init.Data.String.Bootstrap": [
+      "Init.Data.ByteArray.Bootstrap",
+      "Init.Data.Char.Basic",
+      "Init.Data.UInt.BasicAux"
+    ],
+    "Init.Data.ToString.Basic": [
+      "Init.Data.Char.Basic",
+      "Init.Data.Repr"
+    ],
+    "Init.Data.UInt.BasicAux": [
+      "Init.Data.BitVec.BasicAux",
+      "Init.Data.Fin.Basic",
+      "Init.Data.Nat.Div.Basic"
+    ],
+    "Init.Data.Zero": [
+      "Init.Tactics"
+    ],
+    "Init.GetElem": [
+      "Init.Data.Option.Basic",
+      "Init.Util"
+    ],
+    "Init.Grind.Attr": [
+      "Init.Tactics"
+    ],
+    "Init.Grind.Interactive": [
+      "Init.Grind.Attr"
+    ],
+    "Init.Grind.Tactics": [
+      "Init.Core",
+      "Init.Grind.Interactive"
+    ],
+    "Init.Meta": [
+      "Init.Meta.Defs",
+      "Init.Syntax"
+    ],
+    "Init.Meta.Defs": [
+      "Init.Data.Array.Basic",
+      "Init.Data.Array.GetLit",
+      "Init.Data.Char.Basic",
+      "Init.MetaTypes",
+      "Init.Prelude",
+      "Init.WFTactics"
+    ],
+    "Init.MetaTypes": [
+      "Init.Core"
+    ],
+    "Init.Notation": [
+      "Init.Coe"
+    ],
+    "Init.NotationExtra": [
+      "Init.Conv",
+      "Init.GetElem",
+      "Init.Meta.Defs"
+    ],
+    "Init.Prelude": [],
+    "Init.SimpLemmas": [
+      "Init.Core"
+    ],
+    "Init.SizeOf": [
+      "Init.Notation",
+      "Init.Tactics"
+    ],
+    "Init.Syntax": [
+      "Init.Data.Array.Set",
+      "Init.Prelude"
+    ],
+    "Init.Tactics": [
+      "Init.Notation"
+    ],
+    "Init.Util": [
+      "Init.Data.ToString.Basic"
+    ],
+    "Init.WF": [
+      "Init.BinderNameHint",
+      "Init.Data.Nat.Basic",
+      "Init.Grind.Tactics"
+    ],
+    "Init.WFTactics": [
+      "Init.Data.Nat.Basic",
+      "Init.WF"
+    ]
+  }
+}
