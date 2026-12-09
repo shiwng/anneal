@@ -61,6 +61,28 @@ unvendored build and toolchain dependencies fetched at build time.
   [`vendor/minirust/UPSTREAM_PIN.json`](vendor/minirust/UPSTREAM_PIN.json)
   and enforced in CI by [`ci/check_minirust_pin.py`](ci/check_minirust_pin.py).
 
+### `vendor/con-ron-core/` (`con-ron-core`)
+
+- **Upstream repository:** `https://github.com/leanprover/con-ron`
+- **Pinned upstream commit:** `dd8d8218892c`
+- **Original author / contributors:** Joachim Breitner and the Lean FRO
+  contributors
+- **License:** Apache License, Version 2.0
+  ([`vendor/con-ron-core/LICENSE`](vendor/con-ron-core/LICENSE))
+- **Purpose:** Arena-based independent Lean 4 proof-checking kernel compiled
+  to `wasm32-unknown-unknown` for the in-browser two-kernel quorum runtime.
+
+### `vendor/nanoda_lib/` (`nanoda_lib`)
+
+- **Upstream repository:** `https://github.com/ammkrn/nanoda_lib`
+- **Pinned upstream version:** `0.4.33`
+- **Original author / contributors:** Chris Bailey (`ammkrn`) and the
+  `nanoda_lib` contributors
+- **License:** Apache License, Version 2.0
+  ([`vendor/nanoda_lib/LICENSE`](vendor/nanoda_lib/LICENSE))
+- **Purpose:** Independent Rust Lean 4 type checker compiled to
+  `wasm32-unknown-unknown` for the in-browser two-kernel quorum runtime.
+
 ## Bundled Third-Party Static Assets
 
 ### `site/static/fonts/baskervville/` (`Baskervville`)
@@ -73,6 +95,26 @@ unvendored build and toolchain dependencies fetched at build time.
 - **Bundled files:** `Baskervville.ttf`, `Baskervville-Italic.ttf`, and
   verbatim `OFL.txt` distributed alongside the font binaries per OFL 1.1
   condition 2.
+
+### `site/static/js/vendor/cm6-anneal.bundle.mjs` (`CodeMirror 6`)
+
+- **Upstream repository:** `https://github.com/codemirror/dev`
+- **Copyright / authors:** Marijn Haverbeke and the CodeMirror contributors
+- **License:** MIT License
+- **Purpose:** Self-hosted ES module bundle powering the Rust and Lean 4
+  code editors in `/tour/` and `/play/`, built reproducibly via
+  `site/wasm/editor/build_editor.sh`.
+
+### `site/static/js/vendor/browser_wasi_shim.mjs` (`@bjorn3/browser_wasi_shim`)
+
+- **Upstream repository:** `https://github.com/bjorn3/browser_wasi_shim`
+- **Pinned upstream version:** `0.4.2`
+- **Original author / contributors:** Bjorn3 and the `browser_wasi_shim`
+  contributors
+- **License:** Dual-licensed under Apache License, Version 2.0 or MIT License,
+  at your option
+- **Purpose:** Pure-JavaScript WASI preview1 shim with `SyncOPFSFile` support
+  used by the opt-in in-browser `rustc` capture worker in `/play/`.
 
 ## Unvendored Package & Toolchain Dependencies
 

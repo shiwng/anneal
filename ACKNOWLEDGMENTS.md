@@ -168,6 +168,10 @@ exhaustive.
   of the Asterinas kernel][asterinas] gave the early design concrete examples
   of Rust development and the work involved in writing unsafe code.
 
+- Marijn Haverbeke and the [CodeMirror] contributors' CodeMirror 6 editor and
+  Bjorn3 and the [`browser_wasi_shim`][browser-wasi-shim] contributors' WASI
+  shim power the interactive in-browser tour and playground on `anneal.rs`.
+
 For license and provenance notices covering committed third-party source trees
 and bundled static assets, see
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
@@ -233,3 +237,5 @@ and bundled static assets, see
 [p0668r5]: https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0668r5.html
 [p0982r1]: https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0982r1.html
 [x86-tso-paper]: https://doi.org/10.1007/978-3-642-03359-9_27
+[CodeMirror]: https://codemirror.net/
+[browser-wasi-shim]: https://github.com/bjorn3/browser_wasi_shim
