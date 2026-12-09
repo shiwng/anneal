@@ -3434,6 +3434,7 @@ theorem evalRvalue_sim (exact : Bool) (bodyLocals : List MirTy)
   | aggregateTuple _ | aggregateArray _ _ | repeat_ _ _ _
   | aggregateRange _ _ _ | aggregateRangeTo _ _ | aggregateRangeFrom _ _
   | aggregateOption _ _ _ | unsupported | aggregateStruct _ _
+  | aggregateUnion _ _ _ | aggregateRawPtr _ _ _ _
   | aggregateOrdering _ | aggregateAdtEnum _ _ _ => cases hadm
 
 end Anneal.MiniRust

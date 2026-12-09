@@ -331,11 +331,11 @@ pub fn portable(x: u32) -> u32 { x }
         (
             "stub_with_unsupported_signature_type",
             br#"#![no_std]
-pub fn bad_sig(x: fn()) -> fn() { x }
+pub fn bad_sig(x: &'static dyn Send) -> &'static dyn Send { x }
 pub fn portable(x: u32) -> u32 { x }
 "#,
             &["--scope=crate", "--assume-stub=bad_sig"],
-            &["unsupported", "fn()", "FnPtr"],
+            &["unsupported", "dyn ["],
         ),
         (
             "stub_generic_fn_refused",

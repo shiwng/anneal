@@ -765,9 +765,8 @@ theorem rvEff {tg : LocalId → TagV2} {W : PtrVal → Prop} {n0 : Nat}
     cases op with
     | offset => cases hOk
     | _ =>
-      let ⟨_, _, _, _, hA, hB, _⟩ := Anneal.WlpInvV2.evalRvalueV2_binaryOp_inv (fun hc => by cases hc) h
-      let ⟨_, hA'⟩ := Anneal.WlpInvV2.evalPrimitiveOperandV2_inv hA
-      let ⟨_, hB'⟩ := Anneal.WlpInvV2.evalPrimitiveOperandV2_inv hB
+      let ⟨_, _, _, _, _, _, hA', hB', _⟩ :=
+        Anneal.WlpInvV2.evalRvalueV2_binaryOp_inv (fun hc => by cases hc) h
       let ⟨hS1, hL1, _⟩ :=
         opEff hL hF (Anneal.InitLemmas.bool_and_left hOk) hA'
       let ⟨hS2, hL2, _⟩ :=

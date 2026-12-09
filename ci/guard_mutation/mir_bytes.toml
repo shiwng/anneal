@@ -1822,9 +1822,15 @@ target_file = "trusted/lean/Trusted/MirSemantics/Bytes.lean"
 target_module = "Trusted/MirSemantics/Bytes"
 description = "evalConstLitV2 faults .undefined on zero NonZero scalar literals"
 anchor = """
+  | .nonZero w s, .scalar bits =>
+    if truncateBits w bits != bits then
+      .error .unsupported
     else if Nat.beq bits.toNat 0 then
       .error .undefined"""
 replacement = """
+  | .nonZero w s, .scalar bits =>
+    if truncateBits w bits != bits then
+      .error .unsupported
     else if false then
       .error .undefined"""
 fixture_module = "BytesRefutations"
@@ -1989,4 +1995,25 @@ replacement = """
             .error .undefined"""
 fixture_module = "BytesRefutations"
 theorem_name = "refute_bytes_ref_valid_fmt_formatter"
+sanity_module = "PositiveSanity"
+
+[[guards]]
+guard_id = "bytes_v2_eval_const_lit_fnptr_null"
+target_file = "trusted/lean/Trusted/MirSemantics/Bytes.lean"
+target_module = "Trusted/MirSemantics/Bytes"
+description = "evalConstLitV2 faults .undefined on null MirTy.fnPtr scalar literals"
+anchor = """
+  | .fnPtr _, .scalar bits =>
+    if truncateBits .isize bits != bits then
+      .error .unsupported
+    else if Nat.beq bits.toNat 0 then
+      .error .undefined"""
+replacement = """
+  | .fnPtr _, .scalar bits =>
+    if truncateBits .isize bits != bits then
+      .error .unsupported
+    else if false then
+      .error .undefined"""
+fixture_module = "BytesRefutations"
+theorem_name = "refute_bytes_v2_eval_const_lit_fnptr_null"
 sanity_module = "PositiveSanity"

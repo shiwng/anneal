@@ -818,15 +818,26 @@ private theorem tyHasDynV2_false_of_isSizedNoRefV2Ty
     (ty : MirTy) (h : isSizedNoRefV2Ty ty = true) :
     tyHasDynV2 ty = false := by
   cases ty with
-  | bool | int _ _ | char | ordering | unit | never | enum _ | nonZero _ _ | float _ => rfl
+  | bool | int _ _ | char | ordering | unit | never | enum _ | nonZero _ _ | float _ | fnDef _ | fnPtr _ => rfl
   | option inner =>
     unfold isSizedNoRefV2Ty at h
     cases hI : isSizedNoRefV2Ty inner with
     | false => rw [hI] at h; cases h
     | true => exact tyHasDynV2_false_of_isSizedNoRefV2Ty inner hI
   | tuple _ | array _ _ | vec _ | box _ | ref _ _ | rawPtr _ _ | slice _
-  | unsupported | str | rangeTo _ | rangeFrom _ | range _ | struct_ _ _
-  | recAdt _ _ | recSelf _ | adtEnum _ _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+  | unsupported
+  | str
+  | rangeTo _
+  | rangeFrom _
+  | range _
+  | struct_ _ _
+  | recAdt _ _
+  | recSelf _
+  | adtEnum _ _
+  | dynTrait _
+  | dynMetadata _
+  | fmtFormatter
+  | union_ _ _ =>
     cases h
 
 /-- `<[elem]>::is_empty` executes cleanly in Profile v2 on any valid shared

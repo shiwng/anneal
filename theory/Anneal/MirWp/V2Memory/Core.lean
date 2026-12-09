@@ -1024,7 +1024,7 @@ theorem boxPointeeValidInMem_shared_of_mut {m : MemoryState} {pt : MirTy}
   | int _ _ | bool | char | ordering | unit | tuple _ | enum _
   | unsupported | ref _ _ | rawPtr _ _ | rangeTo _ | rangeFrom _
   | array _ _ | never | option _ | range _ | vec _ | box _
-  | struct_ _ _ | str | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+  | struct_ _ _ | str | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
     cases optLen with
     | none =>
       dsimp only at h
@@ -1186,6 +1186,9 @@ mutual
     | _, _, .box (.dynTrait _), .boxPtr _ (some _), _, h
     | _, _, .box (.dynMetadata _), .boxPtr _ (some _), _, h
     | _, _, .box .fmtFormatter, .boxPtr _ (some _), _, h
+    | _, _, .box (.fnDef _), .boxPtr _ (some _), _, h
+    | _, _, .box (.fnPtr _), .boxPtr _ (some _), _, h
+    | _, _, .box (.union_ _ _), .boxPtr _ (some _), _, h
     | _, _, .box .unsupported, .boxPtr _ (some _), _, h => by
       cases h
     | self, vis, .box pt, .boxPtr p none, r, h => by
@@ -1268,7 +1271,7 @@ mutual
         exact recOwnedWalkNthV2_shared_of_mut hRec self vis p i ts r h
       | _ => cases h
     | _, _, .recSelf _, _, _, h => by cases h
-    | _, _, .int _ _, v, _, h | _, _, .nonZero _ _, v, _, h | _, _, .float _, v, _, h | _, _, .bool, v, _, h | _, _, .char, v, _, h
+    | _, _, .int _ _, v, _, h | _, _, .nonZero _ _, v, _, h | _, _, .float _, v, _, h | _, _, .fnDef _, v, _, h | _, _, .fnPtr _, v, _, h | _, _, .union_ _ _, v, _, h | _, _, .bool, v, _, h | _, _, .char, v, _, h
     | _, _, .ordering, v, _, h | _, _, .unit, v, _, h
     | _, _, .never, v, _, h | _, _, .enum _, v, _, h
     | _, _, .ref _ _, v, _, h | _, _, .rawPtr _ _, v, _, h

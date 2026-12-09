@@ -666,6 +666,8 @@ fn render_ir_ty(ty: &Ty) -> Result<String, String> {
         Ty::Float { width } => {
             format!("(Trusted.MirAst.MirTy.float Trusted.MirAst.FloatWidth.{})", width.lean_name())
         }
+        Ty::FnDef { id } => format!("(Trusted.MirAst.MirTy.fnDef {id})"),
+        Ty::FnPtr { id } => format!("(Trusted.MirAst.MirTy.fnPtr {id})"),
         Ty::Tuple { fields } => {
             format!("(Trusted.MirAst.MirTy.tuple {})", try_balanced_list(fields, render_ir_ty)?)
         }
@@ -688,6 +690,19 @@ fn render_ir_ty(ty: &Ty) -> Result<String, String> {
         Ty::Vec { elem } => format!("(Trusted.MirAst.MirTy.vec {})", render_ir_ty(elem)?),
         Ty::Box { pointee } => format!("(Trusted.MirAst.MirTy.box {})", render_ir_ty(pointee)?),
         Ty::Struct(sty) => render_ir_struct(sty)?,
+        Ty::Union(uty) => {
+            let layout = uty.layout();
+            let offsets =
+                layout.field_offsets().iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+            let fields =
+                uty.fields().iter().map(render_ir_ty).collect::<Result<Vec<_>, _>>()?.join(", ");
+            format!(
+                "(Trusted.MirAst.MirTy.union_ (Trusted.MirAst.StructLayout.mk {} {} {} [{offsets}]) [{fields}])",
+                layout.id(),
+                layout.size(),
+                layout.align_log2(),
+            )
+        }
         Ty::RangeTo { elem } => format!("(Trusted.MirAst.MirTy.rangeTo {})", render_ir_ty(elem)?),
         Ty::RangeFrom { elem } => {
             format!("(Trusted.MirAst.MirTy.rangeFrom {})", render_ir_ty(elem)?)

@@ -752,12 +752,28 @@ mutual
     | .box _ => true
     | .tuple fs => tyListHasRefV2 fs
     | .struct_ _ fs | .adtEnum _ fs => tyListHasRefV2 fs
+    | .union_ _ fs => tyListHasRefV2 fs
     | .recAdt _ defn => tyHasRefV2 defn
     | .vec _ => true
     -- A back edge is under a `Box` or `Vec` of its binder, already counted.
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char
-    | .ordering | .enum _ | .rawPtr _ _ | .slice _ | .str | .fmtFormatter
-    | .recSelf _ | .dynTrait _ | .dynMetadata _
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .unit
+    | .never
+    | .char
+    | .ordering
+    | .enum _
+    | .rawPtr _ _
+    | .slice _
+    | .str
+    | .recSelf _
+    | .dynTrait _
+    | .dynMetadata _
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _
     | .unsupported => false
 
   noncomputable def tyListHasRefV2 : List MirTy → Bool
@@ -793,7 +809,8 @@ noncomputable def operandListMentionsLocalV2 (lid : LocalId) :
 /-- Return `true` when `rv` mentions local `lid` in any operand or place. -/
 noncomputable def rvalueMentionsLocalV2 (lid : LocalId) : Rvalue → Bool
   | .use op | .useRetag op | .unaryOp _ op | .cast _ op _
-  | .repeat_ op _ _ | .aggregateRangeTo _ op | .aggregateRangeFrom _ op =>
+  | .repeat_ op _ _ | .aggregateRangeTo _ op | .aggregateRangeFrom _ op
+  | .aggregateUnion _ _ op =>
     operandMentionsLocalV2 lid op
   | .binaryOp _ lhs rhs =>
     operandMentionsLocalV2 lid lhs || operandMentionsLocalV2 lid rhs
@@ -801,6 +818,8 @@ noncomputable def rvalueMentionsLocalV2 (lid : LocalId) : Rvalue → Bool
     placeMentionsLocalV2 lid p
   | .aggregateRange _ startOp endOp =>
     operandMentionsLocalV2 lid startOp || operandMentionsLocalV2 lid endOp
+  | .aggregateRawPtr _ _ dataOp metaOp =>
+    operandMentionsLocalV2 lid dataOp || operandMentionsLocalV2 lid metaOp
   | .aggregateOption _ _ (some op) => operandMentionsLocalV2 lid op
   | .aggregateOption _ _ none | .aggregateOrdering _ => false
   | .aggregateTuple ops | .aggregateArray _ ops | .aggregateStruct _ ops

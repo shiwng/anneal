@@ -432,7 +432,7 @@ theorem immediateOrPartial_of_concretize {args : List Val} {base : MemoryState}
     | bool | int _ _ | char | ordering | never | tuple _ | ref _ _
     | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
     | option _ | range _ | box _ | vec _ | struct_ _ _ | recAdt _ _
-    | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _ | unsupported => exact .inl ⟨none, rfl⟩
+    | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ => exact .inl ⟨none, rfl⟩
   | val sv =>
     dsimp only [SymSlotV2.concretizeFrom] at hC
     cases hE : sv.evalFrom args base with
@@ -459,7 +459,7 @@ theorem deallocateLocal_of_concretize {args : List Val} {base : MemoryState}
     | bool | int _ _ | char | ordering | unit | never | tuple _ | ref _ _
     | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
     | option _ | range _ | box _ | vec _ | struct_ _ _ | recAdt _ _
-    | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _ | unsupported => rfl
+    | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ => rfl
   | val sv =>
     dsimp only [SymSlotV2.concretizeFrom] at h
     cases hE : sv.evalFrom args base with
@@ -1033,11 +1033,11 @@ theorem projectOneElemV2_field_ok {ty elemTy fTy : MirTy}
       rw [ite_bool_false (by rw [hEq]; rfl)]
     | bool | int _ _ | unit | never | char | ordering | enum _ | tuple _
     | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | vec _ | box _
-    | rangeTo _ | rangeFrom _ | range _ | option _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter
+    | rangeTo _ | rangeFrom _ | range _ | option _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
     | adtEnum _ _ | unsupported => rw [hUnf] at hFs; cases hFs
   | bool | int _ _ | unit | never | char | ordering | enum _ | ref _ _
   | rawPtr _ _ | slice _ | str | array _ _ | vec _ | box _ | rangeTo _
-  | rangeFrom _ | range _ | option _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+  | rangeFrom _ | range _ | option _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
   | unsupported => cases hFs
 
 theorem symProjectValV2_sound (args : List Val) (base : MemoryState) :
@@ -1219,7 +1219,7 @@ theorem symProjectValV2_sound (args : List Val) (base : MemoryState) :
         | bool | int _ _ | unit | never | char | ordering | enum _ | tuple _
         | ref _ _ | rawPtr _ _ | slice _ | str | vec _ | box _ | rangeTo _
         | rangeFrom _ | range _ | option _ | struct_ _ _ | recAdt _ _
-        | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _ | unsupported => cases hArr
+        | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ => cases hArr
     | deref | downcast _ | index _ | unsupported => cases hP
 
 /-! ## 4. Dereference Resolution & Memory Read Helpers -/
@@ -1299,7 +1299,7 @@ theorem readMemPtrV2_to_readPlaceV2_deref {bodyLocals : List MirTy}
             | bool | int _ _ | unit | never | char | ordering | enum _ | tuple _
             | rawPtr _ _ | slice _ | str | array _ _ | vec _ | box _ | rangeTo _
             | rangeFrom _ | range _ | option _ | struct_ _ _ | recAdt _ _
-            | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _ | unsupported =>
+            | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
               rw [ite_bool_false (show isRefTy _ = false from rfl)] at hR
               cases hR
               rfl)
@@ -1391,7 +1391,7 @@ private theorem symResolveDerefPlaceV2_ptrOrRef_aux {bodyLocals : List MirTy}
                    | .enum _ | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _
                    | .array _ _ | .vec _ | .box _ | .rangeTo _ | .rangeFrom _
                    | .range _ | .option _ | .struct_ _ _ | .recAdt _ _
-                   | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+                   | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
                | .deref | .field _ _ | .downcast _ | .unsupported => none) =
         some (ptrSv, elemTy, isSliceElem, obs))
     (hObs : symObligationsHoldV2From args base obs)
@@ -1543,13 +1543,13 @@ private theorem symResolveDerefPlaceV2_ptrOrRef_aux {bodyLocals : List MirTy}
               | bool | unit | never | char | ordering | enum _ | tuple _
               | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | vec _
               | box _ | rangeTo _ | rangeFrom _ | range _ | option _
-              | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+              | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
               | unsupported => cases hRes
           | deref | field _ _ | downcast _ | unsupported => cases hRes
       | bool | int _ _ | unit | never | char | ordering | enum _
       | tuple _ | ref _ _ | rawPtr _ _ | str | array _ _ | vec _
       | box _ | rangeTo _ | rangeFrom _ | range _ | option _
-      | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+      | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
       | unsupported => rw [hPt] at hRes; cases hRes
 
 theorem symResolveDerefPlaceV2_sound {bodyLocals : List MirTy}
@@ -1628,7 +1628,7 @@ theorem symResolveDerefPlaceV2_sound {bodyLocals : List MirTy}
               | bool | int _ _ | unit | never | char | ordering | enum _ | tuple _
               | slice _ | str | array _ _ | vec _ | box _ | rangeTo _
               | rangeFrom _ | range _ | option _ | struct_ _ _ | recAdt _ _
-              | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _ | unsupported => cases hRes
+              | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ => cases hRes
 
 /-! ## 5. Operand & Operand-List Soundness -/
 
@@ -1647,7 +1647,7 @@ theorem evalSymConstV2_sound {bodyLocals : List MirTy}
       | ok v0 =>
         rw [hLit] at hC; cases hC
         cases cty with
-        | nonZero _ _ | float _ =>
+        | nonZero _ _ | float _ | fnPtr _ =>
           dsimp only [evalOperandToSlotV2]; rw [hLit]
         | _ =>
           dsimp only [evalOperandToSlotV2]
@@ -1664,6 +1664,15 @@ theorem evalSymConstV2_sound {bodyLocals : List MirTy}
           cases opt with
           | none => cases hC
           | some v0 => cases hC; dsimp only [evalOperandToSlotV2]; rw [hDec]
+      | union_ l fs =>
+        dsimp only [evalSymConstV2] at hC
+        cases hDec : decodeValV2 profileV2TargetEndian (.union_ l fs) [] with
+        | error _ => rw [hDec] at hC; cases hC
+        | ok opt =>
+          rw [hDec] at hC
+          cases opt with
+          | none => cases hC
+          | some v0 => cases hC; dsimp only [evalOperandToSlotV2]; rw [hDec]
       | adtEnum l vs =>
         dsimp only [evalSymConstV2] at hC
         cases hDec : decodeValV2 profileV2TargetEndian (.adtEnum l vs) [] with
@@ -1673,10 +1682,17 @@ theorem evalSymConstV2_sound {bodyLocals : List MirTy}
           cases opt with
           | none => cases hC
           | some v0 => cases hC; dsimp only [evalOperandToSlotV2]; rw [hDec]
+      | fnDef id =>
+        dsimp only [evalSymConstV2] at hC
+        cases hLit : evalConstLitV2 (.fnDef id) .zeroSized with
+        | error _ => rw [hLit] at hC; cases hC
+        | ok v0 =>
+          rw [hLit] at hC; cases hC
+          dsimp only [evalOperandToSlotV2]; rw [hLit]
       | bool | int _ _ | unit | never | char | str | ordering | enum _
       | tuple _ | ref _ _ | rawPtr _ _ | slice _ | array _ _ | vec _
       | box _ | rangeTo _ | rangeFrom _ | range _ | option _ | recAdt _ _
-      | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported =>
+      | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | unsupported | fmtFormatter | fnPtr _ =>
         dsimp only [evalSymConstV2] at hC
         cases hLit : evalConstLit _ .zeroSized with
         | error _ => rw [hLit] at hC; cases hC
@@ -1942,7 +1958,7 @@ theorem symEvalOperandWithTreesV2_sound {bodyLocals : List MirTy}
                   | bool | int _ _ | unit | never | char | ordering | enum _
                   | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | vec _
                   | box _ | rangeTo _ | rangeFrom _ | range _ | option _
-                  | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+                  | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
                   | unsupported => cases hOp
         | constantIndex off minLen fromEnd =>
           dsimp only [symEvalOperandWithTreesV2] at hOp
@@ -2359,7 +2375,7 @@ theorem symEvalOperandWithTreesV2_sound {bodyLocals : List MirTy}
               | bool | int _ _ | unit | never | char | ordering | enum _
               | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | vec _
               | box _ | rangeTo _ | rangeFrom _ | range _ | option _
-              | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+              | struct_ _ _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | adtEnum _ _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _
               | unsupported => cases hOp
         | deref | constantIndex _ _ _ | downcast _ | index _ | unsupported =>
           cases hOp

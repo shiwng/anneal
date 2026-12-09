@@ -263,7 +263,7 @@ private theorem liveUninitSlot_not_indirect (ty : MirTy) (mp : MemPlace) :
   | bool | int _ _ | char | ordering | unit | never | tuple _ | ref _ _
   | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
   | option _ | range _ | box _ | vec _ | struct_ _ _ | recAdt _ _
-  | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported =>
+  | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
     intro h; cases h
 
 private theorem localsHaveIndirect_initLocalsLoop (body : Body)
@@ -454,7 +454,7 @@ private theorem evalRvalue_preserves_noIndirect {tys : List MirTy}
   | aggregateArray _ _ | repeat_ _ _ _ | useRetag _ | aggregateRangeTo _ _
   | aggregateRangeFrom _ _ | unsupported | aggregateOption _ _ _
   | aggregateRange _ _ _ | aggregateStruct _ _
-  | aggregateOrdering _ | aggregateAdtEnum _ _ _ => intro h; cases h
+  | aggregateOrdering _ | aggregateAdtEnum _ _ _ | aggregateUnion _ _ _ | aggregateRawPtr _ _ _ _ => intro h; cases h
   | use opnd =>
     dsimp only [evalRvalue]
     cases hOp : evalOperandToSlot tys ls entryMemory
@@ -627,7 +627,7 @@ private theorem evalRvalue_preserves_noIndirect {tys : List MirTy}
             | bool | int _ _ | char | unit | never | tuple _ | ref _ _
             | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
             | option _ | range _ | box _ | vec _ | struct_ _ _ | recAdt _ _
-            | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported =>
+            | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | unsupported | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
               intro h; cases h
 
 private theorem evalStatement_step_shape {body : Body} {f : FrameState}

@@ -10,30 +10,40 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use rustc_abi::{
-    FieldIdx, FieldsShape, HasDataLayout, Integer, Primitive, Size, TagEncoding, VariantIdx,
-    Variants,
+    BackendRepr, FieldIdx, FieldsShape, HasDataLayout, Integer, Primitive, Size, TagEncoding,
+    VariantIdx, Variants,
 };
 use rustc_ast::Mutability;
 use rustc_hir as hir;
-use rustc_middle::mir;
-use rustc_middle::ty::trait_def::{ImplRestrictionKind, TraitSpecializationKind};
-use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt, TypingEnv};
+use rustc_middle::{
+    mir,
+    ty::{
+        self, TyCtxt, TypeVisitableExt, TypingEnv,
+        trait_def::{ImplRestrictionKind, TraitSpecializationKind},
+    },
+};
 use rustc_span::def_id::DefId;
 use sha2::{Digest, Sha256};
 
-use crate::ctfe;
-use crate::ir::{self, IntTy, IntWidth};
-
-use super::Result;
-use super::atomic::raw_ptr_pointee_ty;
-use super::calls::{
-    CoreRange, core_def_path, core_or_alloc_def_path, core_range, is_core_manually_drop_adt,
-    is_core_option, is_global_allocator, top_level_non_null_ty,
+use super::{
+    Result,
+    atomic::raw_ptr_pointee_ty,
+    calls::{
+        CoreRange, core_def_path, core_or_alloc_def_path, core_range, is_core_manually_drop_adt,
+        is_core_option, is_global_allocator, top_level_non_null_ty,
+    },
+    canonical_def_path,
+    generics::{
+        canonical_def_path_with_args, check_shadowed_def_id,
+        find_shadowed_local_def_in_args_visited,
+    },
+    rvalues::operand,
+    tb_meta::{is_sysroot_cell, is_sysroot_unsafe_cell},
 };
-use super::canonical_def_path;
-use super::generics::{check_shadowed_def_id, find_shadowed_local_def_in_args_visited};
-use super::rvalues::operand;
-use super::tb_meta::{is_sysroot_cell, is_sysroot_unsafe_cell};
+use crate::{
+    ctfe,
+    ir::{self, IntTy, IntWidth},
+};
 
 thread_local! {
     static EXTRACT_ALIASING_MODE: Cell<ir::AliasingMode> =
@@ -115,6 +125,146 @@ fn float_ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Result<ir::Ty> {
     Ok(ir::Ty::Float { width })
 }
 
+/// Derive a nominal 32-bit identity for a concrete `ty::FnDef`, using its
+/// defining crate name and canonical path with anonymized-region generic
+/// arguments (`Trusted.MirAst.MirTy.fnDef`).
+fn fn_def_id<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, args: ty::GenericArgsRef<'tcx>) -> u32 {
+    let args = tcx.erase_and_anonymize_regions(args);
+    let path = canonical_def_path_with_args(tcx, def_id, args);
+    let crate_name = tcx.crate_name(def_id.krate);
+    ir::synthetic_struct_id(&format!("anneal:fndef:v1:{crate_name}:{path}"))
+}
+
+/// Derive a canonical 32-bit identity for a concrete `ty::FnPtr`, using its
+/// region-anonymized full signature (safety, ABI, parameters, variadic flag,
+/// and return type) with trimming and visible-reexport shortcuts disabled
+/// (`Trusted.MirAst.MirTy.fnPtr`).
+fn fn_ptr_id<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> u32 {
+    let anon = tcx.erase_and_anonymize_regions(t);
+    let printed = rustc_middle::ty::print::with_no_trimmed_paths!(
+        rustc_middle::ty::print::with_no_visible_paths!(format!("{anon:?}"))
+    );
+    ir::synthetic_struct_id(&format!("anneal:fnptr:v1:{printed}"))
+}
+
+/// Decode a concrete zero-sized function item (`ty::FnDef`) into
+/// [`ir::Ty::FnDef`], cross-checking `rustc`'s layout as an inhabited
+/// 1-aligned ZST and refusing unmonomorphized or shadowed definitions.
+fn fn_def_ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Result<ir::Ty> {
+    let typing_env = TypingEnv::fully_monomorphized();
+    let norm = tcx
+        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(t))
+        .map_err(|_| format!("unnormalizable fn item type: {t:?}"))?;
+    if norm.has_non_region_param()
+        || norm.has_aliases()
+        || norm.has_non_region_infer()
+        || norm.has_placeholders()
+        || norm.has_escaping_bound_vars()
+    {
+        return Err(format!("non-concrete fn item type is unsupported: {t:?}"));
+    }
+    let ty::FnDef(norm_def_id, norm_args) = *norm.kind() else {
+        return Err(format!("normalized fn item type changed kind: {norm:?}"));
+    };
+    let mut visited = HashSet::new();
+    if let Some((ext, path)) = check_shadowed_def_id(tcx, norm_def_id, &mut visited)
+        .or_else(|| find_shadowed_local_def_in_args_visited(tcx, norm_args, &mut visited))
+    {
+        return Err(format!(
+            "fn item `{path}` shadows external crate `{ext}`: {t:?}"
+        ));
+    }
+    let layout = tcx
+        .layout_of(typing_env.as_query_input(norm))
+        .map_err(|err| format!("failed to compute fn item layout for {t:?}: {err}"))?;
+    if layout.is_unsized()
+        || layout.is_uninhabited()
+        || layout.size.bytes() != 0
+        || layout.align.abi.bytes() != 1
+    {
+        return Err(format!(
+            "fn item layout (size {}, align {}, unsized {}, uninhabited {}) disagrees with \
+             modeled 1-aligned ZST: {t:?}",
+            layout.size.bytes(),
+            layout.align.abi.bytes(),
+            layout.is_unsized(),
+            layout.is_uninhabited(),
+        ));
+    }
+    Ok(ir::Ty::FnDef {
+        id: fn_def_id(tcx, norm_def_id, norm_args),
+    })
+}
+
+/// Decode a concrete non-null 64-bit function pointer (`ty::FnPtr`) into
+/// [`ir::Ty::FnPtr`], cross-checking `rustc`'s layout and scalar validity
+/// range (`1..=u64::MAX`) against the Profile v2 model.
+fn fn_ptr_ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Result<ir::Ty> {
+    let typing_env = TypingEnv::fully_monomorphized();
+    let norm = tcx
+        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(t))
+        .map_err(|_| format!("unnormalizable fn pointer type: {t:?}"))?;
+    if norm.has_non_region_param()
+        || norm.has_aliases()
+        || norm.has_non_region_infer()
+        || norm.has_placeholders()
+        || norm.has_escaping_bound_vars()
+    {
+        return Err(format!("non-concrete fn pointer type is unsupported: {t:?}"));
+    }
+    if !matches!(norm.kind(), ty::FnPtr(..)) {
+        return Err(format!("normalized fn pointer type changed kind: {norm:?}"));
+    }
+    let layout = tcx
+        .layout_of(typing_env.as_query_input(norm))
+        .map_err(|err| format!("failed to compute fn pointer layout for {t:?}: {err}"))?;
+    let dl = tcx.data_layout();
+    let non_null_u64 = matches!(
+        layout.backend_repr,
+        BackendRepr::Scalar(scalar)
+            if scalar.size(dl).bytes() == 8
+                && scalar.valid_range(dl).start == 1
+                && scalar.valid_range(dl).end == u128::from(u64::MAX)
+    );
+    if layout.is_unsized()
+        || layout.is_uninhabited()
+        || layout.size.bytes() != 8
+        || layout.align.abi.bytes() != 8
+        || !non_null_u64
+    {
+        return Err(format!(
+            "fn pointer layout (size {}, align {}, repr {:?}) disagrees with modeled \
+             non-null 64-bit scalar: {t:?}",
+            layout.size.bytes(),
+            layout.align.abi.bytes(),
+            layout.backend_repr,
+        ));
+    }
+    Ok(ir::Ty::FnPtr {
+        id: fn_ptr_id(tcx, norm),
+    })
+}
+
+/// Whether `t` contains a runtime reference or raw pointer value, skipping
+/// inside `ty::FnDef` and `ty::FnPtr` signatures/arguments because a function
+/// item or function pointer value does not store any reference or raw pointer
+/// in memory.
+fn contains_value_ptr_or_ref(t: ty::Ty<'_>) -> bool {
+    let mut walk = t.walk();
+    while let Some(arg) = walk.next() {
+        if let Some(inner) = arg.as_type() {
+            match inner.kind() {
+                ty::FnDef(..) | ty::FnPtr(..) => {
+                    walk.skip_current_subtree();
+                }
+                ty::Ref(..) | ty::RawPtr(..) => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 /// Validate a zero-variant uninhabited enum (`core::convert::Infallible` or a
 /// crate-local non-generic `Drop`-free empty enum) against `rustc`'s layout
 /// (`Variants::Empty`, uninhabited, size 0, alignment 1) and lower it to
@@ -180,9 +330,7 @@ pub(super) fn enum_tag_repr<'tcx>(
         .layout_of(TypingEnv::fully_monomorphized().as_query_input(t))
         .map_err(|err| format!("failed to compute enum layout for {t:?}: {err}"))?;
     match &layout.variants {
-        Variants::Empty => Err(format!(
-            "uninhabited zero-variant enums are unsupported: {t:?}"
-        )),
+        Variants::Empty => Err(format!("uninhabited zero-variant enums are unsupported: {t:?}")),
         Variants::Single { index } => {
             if index.as_usize() == 0
                 && layout.size.bytes() == 0
@@ -199,33 +347,32 @@ pub(super) fn enum_tag_repr<'tcx>(
                 ))
             }
         }
-        Variants::Multiple {
-            tag,
-            tag_encoding: TagEncoding::Direct,
-            tag_field,
-            ..
-        } if tag_field.as_usize() == 0 => match tag.primitive() {
-            Primitive::Int(integer, signed) => {
-                let width = match integer {
-                    Integer::I8 => IntWidth::I8,
-                    Integer::I16 => IntWidth::I16,
-                    Integer::I32 => IntWidth::I32,
-                    Integer::I64 => IntWidth::I64,
-                    Integer::I128 => IntWidth::I128,
-                };
-                let tag_bytes = integer.size().bytes();
-                if layout.size.bytes() != tag_bytes || layout.align.abi.bytes() != tag_bytes {
-                    return Err(format!(
-                        "enum layout (size {}, align {}) differs from its {tag_bytes}-byte \
+        Variants::Multiple { tag, tag_encoding: TagEncoding::Direct, tag_field, .. }
+            if tag_field.as_usize() == 0 =>
+        {
+            match tag.primitive() {
+                Primitive::Int(integer, signed) => {
+                    let width = match integer {
+                        Integer::I8 => IntWidth::I8,
+                        Integer::I16 => IntWidth::I16,
+                        Integer::I32 => IntWidth::I32,
+                        Integer::I64 => IntWidth::I64,
+                        Integer::I128 => IntWidth::I128,
+                    };
+                    let tag_bytes = integer.size().bytes();
+                    if layout.size.bytes() != tag_bytes || layout.align.abi.bytes() != tag_bytes {
+                        return Err(format!(
+                            "enum layout (size {}, align {}) differs from its {tag_bytes}-byte \
                          tag; over-aligned enum representations are unsupported: {t:?}",
-                        layout.size.bytes(),
-                        layout.align.abi.bytes(),
-                    ));
+                            layout.size.bytes(),
+                            layout.align.abi.bytes(),
+                        ));
+                    }
+                    Ok(ir::EnumTagRepr::Scalar(IntTy { width, signed }))
                 }
-                Ok(ir::EnumTagRepr::Scalar(IntTy { width, signed }))
+                other => Err(format!("non-integer enum tag primitive {other:?}: {t:?}")),
             }
-            other => Err(format!("non-integer enum tag primitive {other:?}: {t:?}")),
-        },
+        }
         other => Err(format!("unsupported enum variant layout {other:?}: {t:?}")),
     }
 }
@@ -242,9 +389,7 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
     adt: ty::AdtDef<'tcx>,
     elem: &ir::Ty,
 ) -> Result<()> {
-    let opt_ty = ir::Ty::Option {
-        elem: Box::new(elem.clone()),
-    };
+    let opt_ty = ir::Ty::Option { elem: Box::new(elem.clone()) };
     let Some((expected_size, expected_align_log2)) = opt_ty.v2_layout() else {
         return Err(format!("addressable Option lacks a Profile v2 layout: {t:?}"));
     };
@@ -262,23 +407,14 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
             layout.align.abi.bytes(),
         ));
     }
-    let discrs: Vec<(usize, u128)> = adt
-        .discriminants(tcx)
-        .map(|(v, d)| (v.as_usize(), d.val))
-        .collect();
+    let discrs: Vec<(usize, u128)> =
+        adt.discriminants(tcx).map(|(v, d)| (v.as_usize(), d.val)).collect();
     if discrs != [(0, 0), (1, 1)] {
         return Err(format!(
             "Option discriminants {discrs:?} disagree with modeled (None=0, Some=1): {t:?}"
         ));
     }
-    let Variants::Multiple {
-        tag,
-        tag_encoding,
-        tag_field,
-        variants,
-        ..
-    } = &layout.variants
-    else {
+    let Variants::Multiple { tag, tag_encoding, tag_field, variants, .. } = &layout.variants else {
         return Err(format!(
             "Option layout is not Variants::Multiple ({:?}): {t:?}",
             layout.variants
@@ -298,11 +434,7 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
         .ok_or_else(|| format!("Option layout missing Some variant 1: {t:?}"))?;
     match elem {
         ir::Ty::Bool => {
-            let TagEncoding::Niche {
-                untagged_variant,
-                niche_variants,
-                niche_start,
-            } = tag_encoding
+            let TagEncoding::Niche { untagged_variant, niche_variants, niche_start } = tag_encoding
             else {
                 return Err(format!(
                     "Option<bool> layout is not niche-encoded ({tag_encoding:?}): {t:?}"
@@ -313,11 +445,7 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
                 || niche_variants.last.as_usize() != 0
                 || *niche_start != 2
                 || tag_bytes != 1
-                || some_variant
-                    .field_offsets
-                    .get(FieldIdx::from_usize(0))
-                    .copied()
-                    .map(Size::bytes)
+                || some_variant.field_offsets.get(FieldIdx::from_usize(0)).copied().map(Size::bytes)
                     != Some(0)
             {
                 return Err(format!(
@@ -338,11 +466,7 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
                 .ok_or_else(|| format!("Option payload lacks Profile v2 layout: {t:?}"))?;
             if !matches!(tag_encoding, TagEncoding::Direct)
                 || tag_bytes != expected_align
-                || some_variant
-                    .field_offsets
-                    .get(FieldIdx::from_usize(0))
-                    .copied()
-                    .map(Size::bytes)
+                || some_variant.field_offsets.get(FieldIdx::from_usize(0)).copied().map(Size::bytes)
                     != Some(expected_align)
                 || layout.size.bytes() != expected_align + inner_size as u64
             {
@@ -358,21 +482,14 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
                 ir::Ty::Vec { .. } => ir::OptionHandleNicheKind::Vec,
                 _ => unreachable!(),
             };
-            let TagEncoding::Niche {
-                untagged_variant,
-                niche_variants,
-                niche_start,
-            } = tag_encoding
+            let TagEncoding::Niche { untagged_variant, niche_variants, niche_start } = tag_encoding
             else {
                 return Err(format!(
                     "Option<{kind:?}> layout is not niche-encoded ({tag_encoding:?}): {t:?}"
                 ));
             };
-            let some_payload_offset = some_variant
-                .field_offsets
-                .get(FieldIdx::from_usize(0))
-                .copied()
-                .map(Size::bytes);
+            let some_payload_offset =
+                some_variant.field_offsets.get(FieldIdx::from_usize(0)).copied().map(Size::bytes);
             ir::check_niche_option_handle_layout(
                 kind,
                 tag_bytes,
@@ -385,9 +502,7 @@ pub(super) fn verify_addressable_option_layout<'tcx>(
             .map_err(|reason| format!("{reason}: {t:?}"))?;
         }
         other => {
-            return Err(format!(
-                "unexpected addressable Option payload {other:?} in {t:?}"
-            ));
+            return Err(format!("unexpected addressable Option payload {other:?} in {t:?}"));
         }
     }
     Ok(())
@@ -498,10 +613,7 @@ pub(super) fn ty_in<'tcx>(
                 rustc_ast::Mutability::Not => ir::Mutability::Shared,
                 rustc_ast::Mutability::Mut => ir::Mutability::Mut,
             };
-            Ok(ir::Ty::Ref {
-                mutability,
-                pointee: Box::new(ty_in(tcx, pointee, visiting)?),
-            })
+            Ok(ir::Ty::Ref { mutability, pointee: Box::new(ty_in(tcx, pointee, visiting)?) })
         }
         ty::RawPtr(pointee, mutability) => {
             let mutability = match mutability {
@@ -519,9 +631,7 @@ pub(super) fn ty_in<'tcx>(
             if !elem_ty.is_sized() {
                 return Err(format!("unsized slice element in {t:?} is unsupported"));
             }
-            Ok(ir::Ty::Slice {
-                elem: Box::new(elem_ty),
-            })
+            Ok(ir::Ty::Slice { elem: Box::new(elem_ty) })
         }
         ty::Array(elem, len) => {
             let elem_ty = ty_in(tcx, elem, visiting)?;
@@ -533,13 +643,12 @@ pub(super) fn ty_in<'tcx>(
                 .ok_or_else(|| format!("unevaluated or non-usize array length in {t:?}"))?;
             let len_usize = usize::try_from(len_u64)
                 .map_err(|_| format!("array length {len_u64} overflows usize in {t:?}"))?;
-            Ok(ir::Ty::Array {
-                elem: Box::new(elem_ty),
-                len: len_usize,
-            })
+            Ok(ir::Ty::Array { elem: Box::new(elem_ty), len: len_usize })
         }
         ty::Uint(_) | ty::Int(_) => Ok(ir::Ty::Int(int_ty(t)?)),
         ty::Float(_) => float_ty(tcx, t),
+        ty::FnDef(..) => fn_def_ty(tcx, t),
+        ty::FnPtr(..) => fn_ptr_ty(tcx, t),
         // `core::cmp::Ordering` ("a lang item only so that `BinOp::Cmp` in MIR
         // can return it") maps to `Trusted.MirAst.MirTy.ordering` before the
         // crate-local fieldless enum arm (`capture.rs` refuses crate-local
@@ -566,7 +675,8 @@ pub(super) fn ty_in<'tcx>(
         // must also be the sysroot `alloc::boxed::Box`.
         ty::Adt(adt, args)
             if tcx.is_lang_item(adt.did(), rustc_hir::LangItem::OwnedBox)
-                && core_or_alloc_def_path(tcx, adt.did()).as_deref() == Some("alloc::boxed::Box")
+                && core_or_alloc_def_path(tcx, adt.did()).as_deref()
+                    == Some("alloc::boxed::Box")
                 && matches!(args.len(), 1 | 2)
                 && args.get(1).is_none_or(|a| {
                     a.as_type().is_some_and(|alloc_ty| is_global_allocator(tcx, alloc_ty))
@@ -575,9 +685,7 @@ pub(super) fn ty_in<'tcx>(
             let Some(pointee_ty) = args[0].as_type() else {
                 return Err(format!("unsupported Box type argument: {t:?}"));
             };
-            Ok(ir::Ty::Box {
-                pointee: Box::new(handle_pointee_ty(tcx, pointee_ty, visiting)?),
-            })
+            Ok(ir::Ty::Box { pointee: Box::new(handle_pointee_ty(tcx, pointee_ty, visiting)?) })
         }
         // `alloc::vec::Vec<T, A>` (`library/alloc/src/vec/mod.rs:438-441`, at
         // `f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1`):
@@ -607,9 +715,7 @@ pub(super) fn ty_in<'tcx>(
                 return Err(format!("unsized Vec element in {t:?} is unsupported"));
             }
             check_vec_layout(tcx, t)?;
-            Ok(ir::Ty::Vec {
-                elem: Box::new(elem),
-            })
+            Ok(ir::Ty::Vec { elem: Box::new(elem) })
         }
         ty::Adt(adt, args)
             if args.is_empty()
@@ -739,9 +845,7 @@ pub(super) fn ty_in<'tcx>(
                 verify_addressable_option_layout(tcx, t, adt, &elem)?;
             }
             let owned = elem.is_owned_data();
-            let option = ir::Ty::Option {
-                elem: Box::new(elem),
-            };
+            let option = ir::Ty::Option { elem: Box::new(elem) };
             // `Option<T>` is `MirTy.option` when the model gives that a
             // layout (`Trusted.MirSemantics.layoutOfTyV2`, mirrored by
             // `ir::Ty::v2_layout`) or `T` is not owned data (such as `&T`,
@@ -887,11 +991,7 @@ pub(super) fn ty_in<'tcx>(
             // A fieldless enum has no "Fields of this variant" in any variant.
             // Payload values have no tag-only scalar representation.
             // https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_middle/src/ty/mod.rs#L1209-L1210
-            if adt
-                .variants()
-                .iter()
-                .any(|variant| !variant.fields.is_empty())
-            {
+            if adt.variants().iter().any(|variant| !variant.fields.is_empty()) {
                 // A payload enum. Like a struct, it may reach itself only
                 // through a direct `Box<Self>` or `Vec<Self>` field, which
                 // [`handle_pointee_ty`] emits as the back edge, making the
@@ -904,18 +1004,12 @@ pub(super) fn ty_in<'tcx>(
                     ));
                 }
                 let id = enum_id(tcx, adt.did());
-                visiting.push(RecVisit {
-                    did: adt.did(),
-                    back_edge: false,
-                });
+                visiting.push(RecVisit { did: adt.did(), back_edge: false });
                 let result = adt_enum_ty(tcx, t, adt, args, id, true, visiting);
                 let back_edge = visiting.pop().is_some_and(|v| v.back_edge);
                 let aty = result?;
                 return Ok(if back_edge {
-                    ir::Ty::RecAdt {
-                        id,
-                        defn: Box::new(aty),
-                    }
+                    ir::Ty::RecAdt { id, defn: Box::new(aty) }
                 } else {
                     aty
                 });
@@ -945,10 +1039,7 @@ pub(super) fn ty_in<'tcx>(
                      `Box<Self>` or `Vec<Self>` field: {t:?}"
                 ));
             }
-            visiting.push(RecVisit {
-                did: adt.did(),
-                back_edge: false,
-            });
+            visiting.push(RecVisit { did: adt.did(), back_edge: false });
             let result = struct_ty(tcx, t, adt, args, visiting);
             let back_edge = visiting.pop().is_some_and(|v| v.back_edge);
             let sty = result?;
@@ -958,23 +1049,44 @@ pub(super) fn ty_in<'tcx>(
                         "recursive struct types cannot carry borrowed references or raw pointers: {t:?}"
                     ));
                 }
-                Ok(ir::Ty::RecAdt {
-                    id: struct_id(tcx, adt.did()),
-                    defn: Box::new(sty),
-                })
+                Ok(ir::Ty::RecAdt { id: struct_id(tcx, adt.did()), defn: Box::new(sty) })
             } else {
                 Ok(sty)
             }
         }
-        // A crate-local struct or enum instantiated with type and/or const
-        // arguments, such as `SizeInfo<usize>` or `Buf<4>`. Its key names the
-        // whole instantiation ([`local_instance_key`]), so distinct
-        // instantiations of one definition get distinct ids; `capture.rs`
-        // refuses any such id that a definition or a different type shares.
+        // A crate-local non-generic union, lowered to `MirTy.union_`.
+        ty::Adt(adt, args)
+            if adt.did().is_local() && adt.is_union() && args.types().next().is_none() =>
+        {
+            if args.consts().count() > 0 {
+                return Err(format!("const generic union types are unsupported: {t:?}"));
+            }
+            if visiting.iter().any(|v| v.did == adt.did()) {
+                return Err(format!("recursive union types are unsupported: {t:?}"));
+            }
+            visiting.push(RecVisit { did: adt.did(), back_edge: false });
+            let result = union_ty_with_args(
+                tcx,
+                t,
+                adt,
+                args,
+                StructIdentity::Local(struct_id(tcx, adt.did())),
+                visiting,
+            );
+            visiting.pop();
+            result
+        }
+        // A crate-local struct, enum, or union instantiated with type (and for
+        // structs/enums, const) arguments, such as `SizeInfo<usize>` or
+        // `Buf<4>`. Its key names the whole instantiation
+        // ([`local_instance_key`]), so distinct instantiations of one
+        // definition get distinct ids; `capture.rs` refuses any such id that a
+        // definition or a different type shares.
         ty::Adt(adt, args)
             if adt.did().is_local()
-                && (adt.is_struct() || adt.is_enum())
-                && (args.types().next().is_some() || args.consts().next().is_some()) =>
+                && (((adt.is_struct() || adt.is_enum())
+                    && (args.types().next().is_some() || args.consts().next().is_some()))
+                    || (adt.is_union() && args.types().next().is_some())) =>
         {
             local_instance_ty(tcx, t, adt, args, visiting)
         }
@@ -1066,7 +1178,9 @@ fn local_instance_key<'tcx>(
         || t.has_placeholders()
         || t.references_error()
     {
-        return Err(format!("{kind} instantiations with non-concrete arguments are unsupported: {t:?}"));
+        return Err(format!(
+            "{kind} instantiations with non-concrete arguments are unsupported: {t:?}"
+        ));
     }
     for ct in args.consts() {
         let ty::ConstKind::Value(cv) = ct.kind() else {
@@ -1113,17 +1227,20 @@ fn local_instance_ty<'tcx>(
     args: ty::GenericArgsRef<'tcx>,
     visiting: &mut Vec<RecVisit>,
 ) -> Result<ir::Ty> {
-    let kind = if adt.is_struct() { "struct" } else { "enum" };
+    let kind = if adt.is_struct() {
+        "struct"
+    } else if adt.is_union() {
+        "union"
+    } else {
+        "enum"
+    };
     let key = local_instance_key(tcx, t, adt, args, kind)?;
     if visiting.iter().any(|v| v.did == adt.did()) {
         return Err(format!("recursive generic {kind} types are unsupported: {t:?}"));
     }
     // [`handle_pointee_ty`] never emits a back edge to a generic definition,
     // so this entry only refuses re-entry.
-    visiting.push(RecVisit {
-        did: adt.did(),
-        back_edge: false,
-    });
+    visiting.push(RecVisit { did: adt.did(), back_edge: false });
     let result = if adt.is_struct() {
         struct_ty_with_args(tcx, t, adt, args, StructIdentity::LocalInstance(key), visiting)
             .and_then(|sty| match sty {
@@ -1132,6 +1249,15 @@ fn local_instance_ty<'tcx>(
                 }
                 _ => Err(format!("struct instantiation {t:?} is not a struct")),
             })
+    } else if adt.is_union() {
+        union_ty_with_args(tcx, t, adt, args, StructIdentity::Synthetic(key), visiting).and_then(
+            |uty| match uty {
+                ir::Ty::Union(uty) => {
+                    Ok(ir::Ty::Union(uty.with_instance_def(struct_id(tcx, adt.did()))?))
+                }
+                _ => Err(format!("union instantiation {t:?} is not a union")),
+            },
+        )
     } else if adt.variants().is_empty() {
         empty_enum_ty(tcx, t, adt)
     } else if adt.variants().iter().all(|variant| variant.fields.is_empty()) {
@@ -1438,6 +1564,79 @@ pub(super) fn collect_dyn_uses_from_body<'tcx>(
     out
 }
 
+/// Lower a concrete pointer-free crate-local union into `ir::Ty::Union`.
+fn union_ty_with_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: ty::Ty<'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    args: ty::GenericArgsRef<'tcx>,
+    identity: StructIdentity,
+    visiting: &mut Vec<RecVisit>,
+) -> Result<ir::Ty> {
+    let typing_env = TypingEnv::fully_monomorphized();
+    if adt.has_dtor(tcx) {
+        return Err(format!("unions with a Drop impl are unsupported: {t:?}"));
+    }
+    if t.has_unsafe_fields() || !t.is_freeze(tcx, typing_env) {
+        return Err(format!("interior-mutable or unsafe-field unions are unsupported: {t:?}"));
+    }
+    let repr = adt.repr();
+    if repr.packed() || repr.simd() || repr.scalable() {
+        return Err(format!(
+            "packed, simd, or scalable union representations are unsupported: {t:?}"
+        ));
+    }
+    let layout = tcx
+        .layout_of(typing_env.as_query_input(t))
+        .map_err(|err| format!("failed to compute union layout for {t:?}: {err}"))?;
+    if layout.is_uninhabited() || layout.is_unsized() {
+        return Err(format!("uninhabited or unsized unions are unsupported: {t:?}"));
+    }
+    if !matches!(layout.variants, Variants::Single { index } if index.as_usize() == 0) {
+        return Err(format!("unexpected union variant layout: {t:?}"));
+    }
+    if !matches!(&layout.fields, FieldsShape::Union(..)) {
+        return Err(format!("unexpected union field layout: {t:?}"));
+    }
+    let variant = adt.non_enum_variant();
+    let mut fields = Vec::with_capacity(variant.fields.len());
+    for (index, field) in variant.fields.iter_enumerated() {
+        let field_raw = tcx
+            .try_normalize_erasing_regions(typing_env, field.ty(tcx, args))
+            .map_err(|_| format!("unnormalizable field {index:?} in {t:?}"))?;
+        if contains_value_ptr_or_ref(field_raw) {
+            return Err(format!(
+                "union field {index:?} of type {field_raw:?} contains a reference or raw pointer: {t:?}"
+            ));
+        }
+        let field_ty = ty_in(tcx, field_raw, visiting)?;
+        let (field_size, field_align_log2) = field_ty
+            .v2_layout()
+            .ok_or_else(|| format!("union field {index:?} in {t:?} lacks layout"))?;
+        let field_layout = tcx
+            .layout_of(typing_env.as_query_input(field_raw))
+            .map_err(|err| format!("failed to compute layout for {field_raw:?}: {err}"))?;
+        if field_layout.size.bytes() != field_size as u64
+            || field_layout.align.abi.bytes().trailing_zeros() != field_align_log2
+        {
+            return Err(format!(
+                "union field {index:?} model layout disagrees with rustc in {t:?}"
+            ));
+        }
+        fields.push(field_ty);
+    }
+    let size = usize::try_from(layout.size.bytes())
+        .map_err(|_| format!("union size overflows usize in {t:?}"))?;
+    let align_log2 = layout.align.abi.bytes().trailing_zeros();
+    let uty = match identity {
+        StructIdentity::Local(id) => ir::UnionTy::try_new(id, size, align_log2, fields),
+        StructIdentity::LocalInstance(key) | StructIdentity::Synthetic(key) => {
+            ir::UnionTy::try_new_synthetic(key, size, align_log2, fields)
+        }
+    }
+    .map_err(|reason| format!("{reason}: {t:?}"))?;
+    Ok(ir::Ty::Union(uty))
+}
 /// Translate `Rvalue::Aggregate(AggregateKind::Adt(def, variant, ..), ops)`
 /// constructing variant `variant` of the payload enum `enum_raw`. Its
 /// operands are indexed by `FieldIdx`, in the variant's field order.
@@ -1457,11 +1656,7 @@ pub(super) fn adt_enum_aggregate<'tcx>(
     for op in ops.iter() {
         fields.push(operand(tcx, typing_env, op)?);
     }
-    Ok(ir::Rvalue::AggregateAdtEnum {
-        ty: enum_ir,
-        variant_idx: variant.as_usize(),
-        fields,
-    })
+    Ok(ir::Rvalue::AggregateAdtEnum { ty: enum_ir, variant_idx: variant.as_usize(), fields })
 }
 
 /// Translate the tuple `t`, whose fields translate to `fields`.
@@ -1481,7 +1676,11 @@ pub(super) fn adt_enum_aggregate<'tcx>(
 /// Every other tuple stays a `.tuple`: one holding a reference, raw pointer,
 /// range, or nested overflow pair.
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_abi/src/lib.rs#L1663-L1667
-pub(super) fn tuple_ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, fields: Vec<ir::Ty>) -> Result<ir::Ty> {
+pub(super) fn tuple_ty<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: ty::Ty<'tcx>,
+    fields: Vec<ir::Ty>,
+) -> Result<ir::Ty> {
     if !fields.iter().all(ir::Ty::is_owned_data) {
         return Ok(ir::Ty::Tuple { fields });
     }
@@ -1520,7 +1719,9 @@ pub(super) fn tuple_ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, fields: Vec<ir:
         if elem_layout.size.bytes() != field_size as u64
             || elem_layout.align.abi.bytes().trailing_zeros() != field_align_log2
         {
-            return Err(format!("tuple element {index} model layout disagrees with rustc in {t:?}"));
+            return Err(format!(
+                "tuple element {index} model layout disagrees with rustc in {t:?}"
+            ));
         }
         let offset = usize::try_from(offsets[rustc_abi::FieldIdx::from_usize(index)].bytes())
             .map_err(|_| format!("tuple element offset overflows usize in {t:?}"))?;
@@ -1625,10 +1826,7 @@ pub(super) fn adt_enum_ty<'tcx>(
             }),
             // A pointer niche is read at the pointer-sized unsigned integer
             // type (`tag_scalar_layout.primitive().to_int_ty()`).
-            Primitive::Pointer(_) => Ok(IntTy {
-                width: IntWidth::Isize,
-                signed: false,
-            }),
+            Primitive::Pointer(_) => Ok(IntTy { width: IntWidth::Isize, signed: false }),
             other => Err(format!("non-integer enum tag primitive {other:?}: {t:?}")),
         }
     };
@@ -1643,18 +1841,10 @@ pub(super) fn adt_enum_ty<'tcx>(
         Variants::Single { index } if index.as_usize() < n => (
             ir::AdtTagEncoding::Single,
             0,
-            IntTy {
-                width: IntWidth::I8,
-                signed: false,
-            },
+            IntTy { width: IntWidth::I8, signed: false },
             (index.as_u32() as u128, index.as_u32() as u128),
         ),
-        Variants::Multiple {
-            tag,
-            tag_encoding,
-            tag_field,
-            ..
-        } => {
+        Variants::Multiple { tag, tag_encoding, tag_field, .. } => {
             let tag_ty = int_tag(tag.primitive())?;
             let FieldsShape::Arbitrary { offsets, .. } = &layout.fields else {
                 return Err(format!("unexpected enum field layout: {t:?}"));
@@ -1667,16 +1857,14 @@ pub(super) fn adt_enum_ty<'tcx>(
             let range = tag.valid_range(&tcx);
             let encoding = match tag_encoding {
                 TagEncoding::Direct => ir::AdtTagEncoding::Direct,
-                TagEncoding::Niche {
-                    untagged_variant,
-                    niche_variants,
-                    niche_start,
-                } => ir::AdtTagEncoding::Niche {
-                    untagged: untagged_variant.as_u32(),
-                    first: niche_variants.start.as_u32(),
-                    last: niche_variants.last.as_u32(),
-                    start: *niche_start,
-                },
+                TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
+                    ir::AdtTagEncoding::Niche {
+                        untagged: untagged_variant.as_u32(),
+                        first: niche_variants.start.as_u32(),
+                        last: niche_variants.last.as_u32(),
+                        start: *niche_start,
+                    }
+                }
             };
             (encoding, tag_offset, tag_ty, (range.start, range.end))
         }
@@ -1741,12 +1929,7 @@ pub(super) fn adt_enum_ty<'tcx>(
             // pass this shallow walk and are then rejected fail-closed by
             // [`StructTy::try_new_variant`] / [`Ty::is_owned_data`] /
             // [`Ty::is_ref_enum_field_v2`].
-            let no_ptr = |t: ty::Ty<'tcx>| {
-                !t.walk().any(|arg| {
-                    arg.as_type()
-                        .is_some_and(|inner| matches!(inner.kind(), ty::Ref(..) | ty::RawPtr(..)))
-                })
-            };
+            let no_ptr = |t: ty::Ty<'tcx>| !contains_value_ptr_or_ref(t);
             let shared_ref_field = matches!(
                 field_raw.kind(),
                 ty::Ref(_, pointee, Mutability::Not) if no_ptr(*pointee)
@@ -1767,7 +1950,9 @@ pub(super) fn adt_enum_ty<'tcx>(
             if field_layout.size.bytes() != field_size as u64
                 || field_layout.align.abi.bytes().trailing_zeros() != field_align_log2
             {
-                return Err(format!("enum field {index:?} model layout disagrees with rustc in {t:?}"));
+                return Err(format!(
+                    "enum field {index:?} model layout disagrees with rustc in {t:?}"
+                ));
             }
             let offset = usize::try_from(offsets[index.as_usize()].bytes())
                 .map_err(|_| format!("enum field offset overflows usize in {t:?}"))?;
@@ -1820,11 +2005,8 @@ pub(super) fn struct_field_path_offset<'tcx>(
         if !adt.is_struct() {
             return Err(format!("field `{name}` of non-struct {cur:?} in {t:?}"));
         }
-        let Some((index, field)) = adt
-            .non_enum_variant()
-            .fields
-            .iter_enumerated()
-            .find(|(_, f)| f.name.as_str() == *name)
+        let Some((index, field)) =
+            adt.non_enum_variant().fields.iter_enumerated().find(|(_, f)| f.name.as_str() == *name)
         else {
             return Err(format!("no field `{name}` in {cur:?} in {t:?}"));
         };
@@ -1898,11 +2080,7 @@ pub(super) fn handle_pointee_ty<'tcx>(
             return Err(format!("mutually recursive {kind} types are unsupported: {t:?}"));
         }
         visiting[pos].back_edge = true;
-        let id = if adt.is_struct() {
-            struct_id(tcx, adt.did())
-        } else {
-            enum_id(tcx, adt.did())
-        };
+        let id = if adt.is_struct() { struct_id(tcx, adt.did()) } else { enum_id(tcx, adt.did()) };
         return Ok(ir::Ty::RecSelf { id });
     }
     ty_in(tcx, t, visiting)
@@ -2120,18 +2298,29 @@ pub(super) fn struct_ty_with_args<'tcx>(
         // `ir::StructTy::try_new_ptr_or_ref` /
         // `ir::StructTy::try_new_synthetic_ptr_or_ref` and
         // `is_supported_v2_local`.
-        if refuse_ptr_or_ref
-            && field_raw.walk().any(|arg| {
-                arg.as_type().is_some_and(|inner| match inner.kind() {
-                    ty::Ref(..) => true,
-                    ty::RawPtr(..) => {
-                        current_aliasing_mode() != ir::AliasingMode::TreeBorrowsV3
-                            || !(is_sysroot_unsafe_cell(tcx, t) || is_sysroot_cell(tcx, t))
+        if refuse_ptr_or_ref && {
+            let allow_cell_raw_ptr = current_aliasing_mode() == ir::AliasingMode::TreeBorrowsV3
+                && (is_sysroot_unsafe_cell(tcx, t) || is_sysroot_cell(tcx, t));
+            let mut walk = field_raw.walk();
+            let mut has_disallowed = false;
+            while let Some(arg) = walk.next() {
+                if let Some(inner) = arg.as_type() {
+                    match inner.kind() {
+                        ty::FnDef(..) | ty::FnPtr(..) => walk.skip_current_subtree(),
+                        ty::Ref(..) => {
+                            has_disallowed = true;
+                            break;
+                        }
+                        ty::RawPtr(..) if !allow_cell_raw_ptr => {
+                            has_disallowed = true;
+                            break;
+                        }
+                        _ => {}
                     }
-                    _ => false,
-                })
-            })
-        {
+                }
+            }
+            has_disallowed
+        } {
             return Err(format!(
                 "struct field {index:?} of type {field_raw:?} contains a reference or raw \
                  pointer, which is outside the Profile v2 data fragment: {t:?}"

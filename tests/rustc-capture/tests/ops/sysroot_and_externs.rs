@@ -867,7 +867,7 @@ fn selected_unit_refuses_runtime_calls_types_and_drop_glue_from_pinned_externs()
         ("holds", "unsupported type: dep::DepValue"),
         ("takes", "unsupported type: dep::DepValue"),
         ("drops", "unsupported type: dep::DepDrop"),
-        ("reifies", "unsupported type"),
+        ("reifies", "unsupported cast kind: PointerCoercion(ReifyFnPointer"),
         ("via_stub", "calls to external function `dep::helper` are unsupported"),
     ] {
         let (fixture, out) = capture_with_externs(src, root, &flag);

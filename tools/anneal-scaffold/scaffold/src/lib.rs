@@ -829,6 +829,8 @@ mod tests {
                 serde_json::json!({ "kind": "float", "width": "f64" }),
                 "(MirTy.float FloatWidth.f64)",
             ),
+            (serde_json::json!({ "kind": "fn_def", "id": 19 }), "(MirTy.fnDef 19)"),
+            (serde_json::json!({ "kind": "fn_ptr", "id": 23 }), "(MirTy.fnPtr 23)"),
         ];
         for (ty, expected) in cases.into_iter().chain(more) {
             assert_eq!(lean_ty(&ty).unwrap(), expected);

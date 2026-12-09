@@ -140,7 +140,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -169,7 +169,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
   | .struct_ _ _ => false
   | .recAdt _ _ => false
   | .recSelf _ => false
-  | .nonZero _ _ | .float _ | .fmtFormatter => false
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => false
   | .adtEnum _ _ => false
   | .dynTrait _ => false
   | .dynMetadata _ => false
@@ -198,7 +198,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
   | .struct_ _ _ => false
   | .recAdt _ _ => false
   | .recSelf _ => false
-  | .nonZero _ _ | .float _ | .fmtFormatter => false
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => false
   | .adtEnum _ _ => false
   | .dynTrait _ => false
   | .dynMetadata _ => false
@@ -227,7 +227,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -241,11 +241,11 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
     | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
     | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str | .array _ _
     | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
   | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str | .array _ _
   | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-  | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+  | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
 
 @[expose] noncomputable def asTupleOrStructFields? : MirTy → Option (List MirTy)
   | .tuple fs => some fs
@@ -256,7 +256,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
     | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
     | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str | .array _ _
     | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .bool => none
   | .int _ _ => none
   | .unit => none
@@ -276,7 +276,7 @@ open Trusted.MirAst Trusted.MirSemantics Anneal.InitLemmas Anneal.MirWp Anneal.S
   | .range _ => none
   | .option _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -313,7 +313,7 @@ definitionally. -/
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -342,7 +342,7 @@ definitionally. -/
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -371,7 +371,7 @@ definitionally. -/
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -382,7 +382,7 @@ definitionally. -/
   | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
   | .tuple _ | .ref _ _ | .rawPtr _ _ | .str | .array _ _ | .vec _ | .box _
   | .rangeTo _ | .rangeFrom _ | .range _ | .option _ | .struct_ _ _
-  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
 
 @[expose] def isBoolTy : MirTy → Bool
   | .bool => true
@@ -407,7 +407,7 @@ definitionally. -/
   | .struct_ _ _ => false
   | .recAdt _ _ => false
   | .recSelf _ => false
-  | .nonZero _ _ | .float _ | .fmtFormatter => false
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => false
   | .adtEnum _ _ => false
   | .dynTrait _ => false
   | .dynMetadata _ => false
@@ -436,7 +436,7 @@ definitionally. -/
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -465,7 +465,7 @@ definitionally. -/
   | .struct_ _ _ => none
   | .recAdt _ _ => none
   | .recSelf _ => none
-  | .nonZero _ _ | .float _ | .fmtFormatter => none
+  | .nonZero _ _ | .float _ | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .adtEnum _ _ => none
   | .dynTrait _ => none
   | .dynMetadata _ => none
@@ -483,7 +483,7 @@ definitionally. -/
   | .bool | .int _ _ | .unit | .never | .char | .ordering
   | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str | .array _ _ | .vec _
   | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _ | .struct_ _ _
-  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => none
+  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .adtEnum _ _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
 
 @[expose] def isZstCopyReprV2 : CopyReprV2 → Bool
   | .zst _ => true
@@ -502,11 +502,11 @@ definitionally. -/
     | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
     | .enum _ | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .array _ _
     | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-    | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported => none
+    | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
   | .bool | .int _ _ | .unit | .never | .char | .str
   | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .array _ _ | .vec _
   | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .struct_ _ _
-  | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported => none
+  | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .unsupported | .fmtFormatter | .fnDef _ | .fnPtr _ | .union_ _ _ => none
 
 /-- Build the post-move optional symbolic field value matching
 `liveUninitSlot elemTy` (`0` `_sparseCasesOn`). -/

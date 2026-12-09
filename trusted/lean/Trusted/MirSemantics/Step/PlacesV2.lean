@@ -258,6 +258,31 @@ noncomputable def projectOneElemV2 (ty : MirTy) (v : Val)
             .ok (elemTy, elemVal)
         | _, _ => .error .unsupported
       | _ => .error .unsupported
+    | .union_ l fs =>
+      match v with
+      | .bytes bs =>
+        if !isSupportedV2DataTy (.union_ l fs) then
+          .error .unsupported
+        else
+          match layoutOfTyV2 (.union_ l fs), getElem? fs idx with
+          | some uLay, some elemTy =>
+            if !Nat.beq bs.length uLay.size || !unionBytesNoProv bs ||
+                !MirTy.beq elemTy fTy then
+              .error .unsupported
+            else
+              match layoutOfTyV2 elemTy with
+              | none => .error .unsupported
+              | some fLay =>
+                if !Nat.ble fLay.size bs.length then
+                  .error .unsupported
+                else
+                  match decodeValV2 profileV2TargetEndian elemTy
+                      (bs.take fLay.size) with
+                  | .ok (some dv) => .ok (elemTy, dv)
+                  | .ok none => .error .undefined
+                  | .error k => .error k
+          | _, _ => .error .unsupported
+      | _ => .error .unsupported
     -- A recursive struct's fields have the types of its one-step unfolding,
     -- in which `Box<Self>` is the closed `Box<.recAdt id defn>`.
     | .recAdt id defn =>
@@ -347,6 +372,17 @@ noncomputable def projectMemoryLayoutV2 :
         | .error k => .error k
         | .ok (leafTy, subOff) => .ok (leafTy, off + subOff)
     | _, _ => .error .unsupported
+  | .union_ l fs, .field idx fTy :: rest =>
+    if !isSupportedV2DataTy (.union_ l fs) then
+      .error .unsupported
+    else
+      match layoutOfTyV2 (.union_ l fs), getElem? fs idx with
+      | some _, some elemTy =>
+        if !MirTy.beq elemTy fTy then
+          .error .unsupported
+        else
+          projectMemoryLayoutV2 elemTy rest
+      | _, _ => .error .unsupported
   | .recAdt id defn, .field idx fTy :: rest =>
     match unfoldRecV2 id defn with
     | .struct_ l fs =>
@@ -1433,6 +1469,8 @@ noncomputable def tbUpdateTagAtProj :
       | Option.some fTy =>
         tbUpdateChildTag (fun s => tbUpdateTagAtProj fTy s rest newT) fs.length idx ts rest newT
     | _ => .error .unsupported
+  | .union_ _ _, _, .field _ _ :: _, _ =>
+    .ok .none
   | .rangeTo (.int .isize false), _, .field 0 (.int .isize false) :: [], _
   | .rangeFrom (.int .isize false), _, .field 0 (.int .isize false) :: [], _
   | .range (.int .isize false), _, .field 0 (.int .isize false) :: [], _

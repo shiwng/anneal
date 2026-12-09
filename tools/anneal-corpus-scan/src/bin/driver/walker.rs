@@ -62,6 +62,7 @@ pub(super) fn is_const_plain_data<'tcx>(
     match *t.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) => true,
         ty::Float(f) if matches!(f.bit_width(), 32 | 64) => true,
+        ty::FnDef(..) | ty::FnPtr(..) => true,
         ty::Tuple(ts) => ts.is_empty(),
         ty::Array(e, len) => {
             len.try_to_target_usize(tcx).is_some_and(|n| usize::try_from(n).is_ok())
@@ -142,6 +143,7 @@ fn const_ty_supported<'tcx>(tcx: TyCtxt<'tcx>, raw_ty: Ty<'tcx>) -> bool {
     match *raw_ty.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) => true,
         ty::Float(f) if matches!(f.bit_width(), 32 | 64) => true,
+        ty::FnDef(..) | ty::FnPtr(..) => true,
         ty::Tuple(ts) => ts.is_empty(),
         ty::Array(..) | ty::Adt(..) => is_const_plain_data(tcx, raw_ty, &mut visiting, 0),
         ty::Ref(_, pt, m) | ty::RawPtr(pt, m) if m.is_not() => match *pt.kind() {
@@ -174,6 +176,7 @@ fn check_drop_ty<'tcx>(
     Some(match *t.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Never => false,
         ty::Float(f) if matches!(f.bit_width(), 32 | 64) => false,
+        ty::FnDef(..) | ty::FnPtr(..) => false,
         ty::Ref(..) | ty::RawPtr(..) => false,
         ty::Slice(e) => check_drop_ty(tcx, tenv, e, visiting, next, live_drop)?,
         ty::Array(e, len) => {
@@ -463,7 +466,11 @@ impl<'a, 'tcx> BodyWalker<'a, 'tcx> {
                     saw_dc = false;
                 }
                 PE::Field(..) if matches!(cur.kind(), ty::Adt(a, _) if a.is_union()) => {
-                    self.fail(UnsafeCls::UnionFieldAccess, "ty_union", sp);
+                    if let ty::Adt(a, _) = *cur.kind()
+                        && !a.did().is_local()
+                    {
+                        self.fail(UnsafeCls::UnionFieldAccess, "ty_union", sp);
+                    }
                 }
                 PE::Field(..) => {}
                 PE::Index(idx) => {
@@ -720,6 +727,11 @@ impl<'a, 'tcx> BodyWalker<'a, 'tcx> {
     fn const_val_ok(&self, raw_ty: Ty<'tcx>, cv: mir::ConstValue) -> bool {
         match *raw_ty.kind() {
             ty::Tuple(ts) if ts.is_empty() => matches!(cv, mir::ConstValue::ZeroSized),
+            ty::FnDef(..) => matches!(cv, mir::ConstValue::ZeroSized),
+            ty::FnPtr(..) => {
+                let Some(l) = self.layout(raw_ty) else { return false };
+                self.decode_scalar_const_bits(l, cv).is_some_and(|b| b != 0)
+            }
             ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) => {
                 let Some(l) = self.layout(raw_ty) else { return false };
                 let Some(bits) = self.decode_scalar_const_bits(l, cv) else {
@@ -965,7 +977,15 @@ impl<'a, 'tcx> BodyWalker<'a, 'tcx> {
                     mir::AggregateKind::Adt(did, var, args, _, active) => {
                         let adt = self.tcx.adt_def(*did);
                         if adt.is_union() || active.is_some() {
-                            return self.fail(UnsafeCls::UnionFieldAccess, AGG_B, sp);
+                            let union_ok = did.is_local()
+                                && adt.is_union()
+                                && active.is_some()
+                                && var.as_usize() == 0
+                                && ops.len() == 1;
+                            if !union_ok {
+                                return self.fail(UnsafeCls::UnionFieldAccess, AGG_B, sp);
+                            }
+                            return;
                         }
                         let ok = (did.is_local() && adt.is_struct() && var.as_usize() == 0)
                             || (did.is_local()
@@ -985,6 +1005,25 @@ impl<'a, 'tcx> BodyWalker<'a, 'tcx> {
                                 && ops.is_empty()
                                 && is_ordering_enum(self.tcx, adt, args));
                         if !ok {
+                            self.blk(AGG_B);
+                        }
+                    }
+                    mir::AggregateKind::RawPtr(pt, mutbl) if ops.len() == 2 => {
+                        let data_ty = ops[rustc_abi::FieldIdx::from_u32(0)].ty(self.body, self.tcx);
+                        let data_ok = match *data_ty.kind() {
+                            ty::RawPtr(dpt, dmut) => {
+                                self.sized(dpt)
+                                    && !(dmut == mir::Mutability::Not
+                                        && *mutbl == mir::Mutability::Mut)
+                            }
+                            _ => false,
+                        };
+                        let pt_ok = match *pt.kind() {
+                            ty::Slice(elem) => self.sized(elem),
+                            ty::Str => true,
+                            _ => self.sized(*pt),
+                        };
+                        if !data_ok || !pt_ok {
                             self.blk(AGG_B);
                         }
                     }
@@ -1125,6 +1164,7 @@ fn transmute_data_ty_ok<'tcx>(
     match *t.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Never => true,
         ty::Float(f) if matches!(f.bit_width(), 32 | 64) => true,
+        ty::FnDef(..) | ty::FnPtr(..) => true,
         ty::Tuple(ts) if ts.is_empty() => true,
         ty::Tuple(ts) if is_overflow_pair(ts) => false,
         ty::Tuple(ts) => {
@@ -1256,6 +1296,7 @@ pub(super) fn owned_data_info<'tcx>(
     match *t.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Never => (true, false),
         ty::Float(f) if matches!(f.bit_width(), 32 | 64) => (true, false),
+        ty::FnDef(..) | ty::FnPtr(..) => (true, false),
         ty::Tuple(ts) if ts.is_empty() => (true, false),
         ty::Tuple(ts) if is_overflow_pair(ts) => (false, false),
         ty::Tuple(ts) => {

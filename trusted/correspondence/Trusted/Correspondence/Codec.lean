@@ -75,6 +75,9 @@ inductive RefRvalue where
   | aggregateOption (variantIdx : Nat) (innerTy : TyId)
       (payload : Option RefOperand)
   | aggregateStruct (structTy : TyId) (fields : List RefOperand)
+  | aggregateUnion (unionTy : TyId) (fieldIdx : FieldIdx) (val : RefOperand)
+  | aggregateRawPtr (pointeeTy : TyId) (mutability : Mutability)
+      (dataPtr : RefOperand) (metadata : RefOperand)
   | aggregateAdtEnum (enumTy : TyId) (variantIdx : Nat)
       (fields : List RefOperand)
   | aggregateOrdering (tagBits : Nat)
@@ -232,6 +235,7 @@ mutual
     | .option elem => insertTy (.option elem) (collectTy acc elem)
     | .tuple fs => insertTy (.tuple fs) (collectTyList acc fs)
     | .struct_ l fs => insertTy (.struct_ l fs) (collectTyList acc fs)
+    | .union_ l fs => insertTy (.union_ l fs) (collectTyList acc fs)
     -- Self-recursive structs are Profile v2 only and have no `lean-miri`
     -- encoding; interning them alone keeps encoding fail-closed.
     | .recAdt i d => insertTy (.recAdt i d) acc
@@ -246,6 +250,9 @@ mutual
     | .dynMetadata tid => insertTy (.dynMetadata tid) acc
     -- `core::fmt::Formatter<'_>` is Profile v2 only, likewise interned alone.
     | .fmtFormatter => insertTy .fmtFormatter acc
+    -- `FnDef`/`FnPtr` are Profile v2 only, likewise interned alone.
+    | .fnDef id => insertTy (.fnDef id) acc
+    | .fnPtr id => insertTy (.fnPtr id) acc
 
   /-- Intern a list of `MirTy` descriptors left-to-right. -/
   noncomputable def collectTyList (acc : List MirTy) : List MirTy → List MirTy
@@ -313,6 +320,10 @@ noncomputable def collectRvalue (acc : List MirTy) : Rvalue → List MirTy
     collectTy acc1 innerTy
   | .aggregateStruct structTy ops =>
     collectTy (ops.foldl collectOperand acc) structTy
+  | .aggregateUnion unionTy _ val =>
+    collectTy (collectOperand acc val) unionTy
+  | .aggregateRawPtr pointeeTy _ dataPtr metadata =>
+    collectTy (collectOperand (collectOperand acc dataPtr) metadata) pointeeTy
   | .aggregateAdtEnum enumTy _ ops =>
     collectTy (ops.foldl collectOperand acc) enumTy
   | .aggregateOrdering _ => acc
@@ -409,6 +420,11 @@ noncomputable def encodeRvalue (ts : List MirTy) : Rvalue → RefRvalue
       (optMap (encodeOperand ts) payload)
   | .aggregateStruct structTy ops =>
     .aggregateStruct (lookupTyId ts structTy) (ops.map (encodeOperand ts))
+  | .aggregateUnion unionTy fieldIdx val =>
+    .aggregateUnion (lookupTyId ts unionTy) fieldIdx (encodeOperand ts val)
+  | .aggregateRawPtr pointeeTy mutability dataPtr metadata =>
+    .aggregateRawPtr (lookupTyId ts pointeeTy) mutability
+      (encodeOperand ts dataPtr) (encodeOperand ts metadata)
   | .aggregateAdtEnum enumTy vi ops =>
     .aggregateAdtEnum (lookupTyId ts enumTy) vi (ops.map (encodeOperand ts))
   | .aggregateOrdering tagBits => .aggregateOrdering tagBits
@@ -544,6 +560,14 @@ noncomputable def decodeRvalue (ts : List MirTy) : RefRvalue → Option Rvalue
   | .aggregateStruct tyId ops =>
     optMap2 Rvalue.aggregateStruct
       (MirSemantics.getElem? ts tyId) (mapOption (decodeOperand ts) ops)
+  | .aggregateUnion tyId fieldIdx val =>
+    optMap2 (fun ty v => Rvalue.aggregateUnion ty fieldIdx v)
+      (MirSemantics.getElem? ts tyId) (decodeOperand ts val)
+  | .aggregateRawPtr tyId mutability dataPtr metadata =>
+    match MirSemantics.getElem? ts tyId, decodeOperand ts dataPtr,
+        decodeOperand ts metadata with
+    | some ty, some d, some m => some (.aggregateRawPtr ty mutability d m)
+    | _, _, _ => none
   | .aggregateAdtEnum tyId vi ops =>
     optMap2 (fun ty fs => Rvalue.aggregateAdtEnum ty vi fs)
       (MirSemantics.getElem? ts tyId) (mapOption (decodeOperand ts) ops)

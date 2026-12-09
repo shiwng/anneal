@@ -459,3 +459,94 @@ fn closures_that_escape_or_leave_the_admitted_fragment_fail_closed() {
         bad.assert_no_capture_artifacts();
     }
 }
+
+/// Profile v2 captures concrete `FnDef` values (1-aligned ZSTs) and non-null
+/// 64-bit `FnPtr` values: parameters, returns, struct/array/tuple fields,
+/// `Option<fn(...)>` null-niche payloads (including `fn(&u8)` / `fn(*const u8)`
+/// signatures), 64-bit bit-reinterpreting transmutes, and equal-typed
+/// comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`). Indirect calls, function
+/// pointer coercions (`ReifyFnPointer`, `FnPtrToPtr`), and unsupported casts
+/// stay refused fail-closed.
+#[test]
+fn profile_v2_captures_fndef_and_fnptr() {
+    let source = b"
+use core::num::NonZero;
+
+fn target() {}
+
+pub struct Holder {
+    pub f: fn(),
+    pub opt: Option<fn(&u8) -> *const u8>,
+}
+
+pub fn selected(
+    f: fn(),
+    g: fn(),
+    opt: Option<fn(&u8) -> *const u8>,
+    bits: usize,
+) -> (bool, Holder) {
+    let z = target;
+    let _z2 = z;
+    let _sz = core::mem::size_of_val(&z);
+    let h = Holder { f, opt };
+    let eq = f == g && f <= g && !(f != g && f > g);
+    let nz: NonZero<usize> = unsafe { core::mem::transmute(f) };
+    let f2: fn() = unsafe { core::mem::transmute(nz) };
+    let _f3: fn(u32) -> u32 = unsafe { core::mem::transmute(f2) };
+    let _opt2: Option<fn()> = unsafe { core::mem::transmute(bits) };
+    (eq, h)
+}
+";
+    let fixture = Capture::new(source);
+    let out = fixture.selected_command().output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(status(&out)["status"], "captured");
+    let lean = fixture.lean_source();
+    assert!(lean.contains("Trusted.MirAst.MirTy.fnDef"), "{lean}");
+    assert!(lean.contains("Trusted.MirAst.MirTy.fnPtr"), "{lean}");
+    assert!(lean.contains("Trusted.MirAst.CastKind.transmute"), "{lean}");
+
+    for (name, bad_src, needle) in [
+        (
+            "indirect_fn_ptr_call",
+            "pub fn selected(f: fn()) { f() }\n",
+            "indirect",
+        ),
+        (
+            "reify_fn_pointer",
+            "fn target() {}\npub fn selected() -> fn() { target as fn() }\n",
+            "ReifyFnPointer",
+        ),
+        (
+            "fn_ptr_to_raw_ptr",
+            "pub fn selected(f: fn()) -> *const () { f as *const () }\n",
+            "FnPtrToPtr",
+        ),
+        (
+            "transmute_raw_ptr_to_fnptr",
+            "pub fn selected(p: *const u8) -> fn() { unsafe { core::mem::transmute(p) } }\n",
+            "unsupported cast Transmute",
+        ),
+        (
+            "transmute_fnptr_to_raw_ptr",
+            "pub fn selected(f: fn()) -> *const u8 { unsafe { core::mem::transmute(f) } }\n",
+            "unsupported cast Transmute",
+        ),
+        (
+            "fnptr_const_reify_ptr",
+            "fn target() {}\npub const F: fn() = target;\npub fn selected() -> fn() { F }\n",
+            "only integer and indirect scalar constants are modeled",
+        ),
+    ] {
+        let bad = Capture::new(bad_src.as_bytes());
+        let bad_out = bad.selected_command().output().unwrap();
+        assert_eq!(bad_out.status.code(), Some(1), "{name}: {bad_out:?}");
+        let fail = status(&bad_out);
+        assert_eq!(fail["status"], "unsupported", "{name}: {fail}");
+        assert!(
+            fail.to_string().to_lowercase().contains(&needle.to_lowercase()),
+            "{name}: expected {needle:?} in {fail}"
+        );
+        bad.assert_no_capture_artifacts();
+    }
+}

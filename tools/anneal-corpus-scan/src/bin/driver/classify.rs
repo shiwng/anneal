@@ -625,7 +625,12 @@ impl<'tcx> TyClassifier<'_, 'tcx> {
                 }
             }
             ty::Adt(adt, args) => self.check_adt(t, adt, args, ctx, in_handle, next),
-            ty::FnDef(..) | ty::FnPtr(..) | ty::Closure(..) | ty::CoroutineClosure(..) => {
+            ty::FnDef(..) | ty::FnPtr(..) => {
+                if t.has_non_region_param() || t.has_aliases() {
+                    blk(self.rec, "ty_param_const_generic");
+                }
+            }
+            ty::Closure(..) | ty::CoroutineClosure(..) => {
                 blk(self.rec, "ty_closure_or_fnptr");
             }
             ty::Coroutine(..) | ty::CoroutineWitness(..) => blk(self.rec, "ty_coroutine_witness"),
@@ -651,7 +656,47 @@ impl<'tcx> TyClassifier<'_, 'tcx> {
             blk(self.rec, "ty_param_const_generic");
         }
         if adt.is_union() {
-            blk(self.rec, "ty_union");
+            if !adt.did().is_local() || args.consts().next().is_some() {
+                blk(self.rec, "ty_union");
+                return;
+            }
+            if self.visiting.contains(&adt.did()) {
+                blk(self.rec, "ty_union");
+                return;
+            }
+            let mono = TypingEnv::fully_monomorphized();
+            let r = adt.repr();
+            let layout_ok = self
+                .tcx
+                .layout_of(mono.as_query_input(t))
+                .is_ok_and(|l| !l.is_uninhabited() && !l.is_unsized());
+            if r.packed()
+                || r.simd()
+                || r.scalable()
+                || adt.has_dtor(self.tcx)
+                || t.has_unsafe_fields()
+                || !t.is_freeze(self.tcx, mono)
+                || !layout_ok
+                || adt.non_enum_variant().fields.is_empty()
+            {
+                blk(self.rec, "ty_union");
+                return;
+            }
+            self.visiting.push(adt.did());
+            for f in &adt.non_enum_variant().fields {
+                let raw = f.ty(self.tcx, args);
+                let fty = self
+                    .tcx
+                    .try_normalize_erasing_regions(mono, raw)
+                    .unwrap_or_else(|_| raw.skip_norm_wip());
+                if fty.walk().any(|a| {
+                    a.as_type().is_some_and(|i| matches!(i.kind(), ty::Ref(..) | ty::RawPtr(..)))
+                }) {
+                    blk(self.rec, "ty_union");
+                }
+                self.check(fty, TyCtx::Data, false, next);
+            }
+            self.visiting.pop();
             return;
         }
         let handle_ctx = matches!(
@@ -689,13 +734,16 @@ impl<'tcx> TyClassifier<'_, 'tcx> {
                                 !matches!(ipt.kind(), ty::Ref(..))
                                     && !is_core_fmt_formatter_ty(self.tcx, ipt)
                             }
-                            ty::RawPtr(..) => true,
+                            ty::RawPtr(..) | ty::FnDef(..) | ty::FnPtr(..) => true,
                             _ => is_scalar_opt_payload(inner),
                         },
                         TyCtx::Ref { .. } | TyCtx::RawPtr | TyCtx::SliceElem { .. } => {
                             is_scalar_opt_payload(inner)
+                                || matches!(inner.kind(), ty::FnDef(..) | ty::FnPtr(..))
                         }
-                        TyCtx::Owned | TyCtx::Data | TyCtx::PtrOrRefStructField => false,
+                        TyCtx::Owned | TyCtx::Data | TyCtx::PtrOrRefStructField => {
+                            matches!(inner.kind(), ty::FnDef(..) | ty::FnPtr(..))
+                        }
                     };
                     if !ok {
                         let ref_in = matches!(inner.kind(), ty::Ref(..)) && ctx == TyCtx::Local;

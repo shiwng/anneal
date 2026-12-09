@@ -159,7 +159,7 @@ replacement = "    let _ = (tcx, typing_env, body);"
 negative_source = """
 pub fn pme<T>() -> usize {
     if false {
-        let _ = const { assert!(core::mem::size_of::<T>() > 0); None::<fn()> };
+        let _ = const { assert!(core::mem::size_of::<T>() > 0); None::<&'static dyn Send> };
     }
     2
 }

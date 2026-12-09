@@ -1,0 +1,92 @@
+# Copyright 2026 The Fuchsia Authors
+#
+# Licensed under a BSD-style license <LICENSE-BSD>, Apache License, Version 2.0
+# <LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0>, or the MIT
+# license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
+# This file may not be copied, modified, or distributed except according to
+# those terms.
+
+# Guards for pointer-free crate-local unions (`MirTy.union_`, `UnionTy`) and
+# raw-pointer aggregates (`Rvalue::AggregateRawPtr`).
+
+[[guards]]
+guard_id = "extract_union_drop_refused"
+target_file = "trusted/rustc-capture/src/extract/types.rs"
+mode = "capture"
+description = "union_ty_with_args refuses unions with a Drop impl"
+anchor = """
+    if adt.has_dtor(tcx) {
+        return Err(format!("unions with a Drop impl are unsupported: {t:?}"));
+    }"""
+replacement = """
+    if false && adt.has_dtor(tcx) {
+        return Err(format!("unions with a Drop impl are unsupported: {t:?}"));
+    }"""
+negative_source = """
+pub union D { pub a: u8 }
+impl Drop for D { fn drop(&mut self) {} }
+pub fn selected(d: &D) -> u8 { unsafe { d.a } }
+"""
+expected_baseline_diagnostic = "unions with a Drop impl are unsupported"
+
+[[guards]]
+guard_id = "extract_union_packed_refused"
+target_file = "trusted/rustc-capture/src/extract/types.rs"
+mode = "capture"
+description = "union_ty_with_args refuses packed, simd, or scalable union reprs"
+anchor = """
+    if repr.packed() || repr.simd() || repr.scalable() {
+        return Err(format!(
+            "packed, simd, or scalable union representations are unsupported: {t:?}"
+        ));
+    }"""
+replacement = """
+    if false && (repr.packed() || repr.simd() || repr.scalable()) {
+        return Err(format!(
+            "packed, simd, or scalable union representations are unsupported: {t:?}"
+        ));
+    }"""
+negative_source = """
+#[repr(packed)]
+pub union P { pub a: u8, pub b: u8 }
+pub fn selected(p: P) -> u8 { unsafe { p.a } }
+"""
+expected_baseline_diagnostic = "packed, simd, or scalable union representations are unsupported"
+
+[[guards]]
+guard_id = "ir_union_data_field_only"
+target_file = "trusted/rustc-capture/src/ir/types.rs"
+mode = "unit"
+description = "UnionTy::try_new refuses union fields outside the pointer-free Profile v2 data fragment"
+anchor = """
+            if !field.is_supported_v2_data() {
+                return Err(format!(
+                    "union field {idx} of type {field:?} is outside the Profile v2 data fragment"
+                ));
+            }"""
+replacement = """
+            if false && !field.is_supported_v2_data() {
+                return Err(format!(
+                    "union field {idx} of type {field:?} is outside the Profile v2 data fragment"
+                ));
+            }"""
+unit_test_name = "ir::tests::body_places::union_and_raw_ptr_aggregates_are_validated"
+
+[[guards]]
+guard_id = "ir_aggregate_raw_ptr_no_const_to_mut"
+target_file = "trusted/rustc-capture/src/ir/body.rs"
+mode = "unit"
+description = "Body::try_new refuses AggregateRawPtr fabricating *mut from *const"
+anchor = """
+                            if data_mut == Mutability::Shared && *mutability == Mutability::Mut {
+                                return Err(
+                                    "AggregateRawPtr cannot fabricate *mut from *const".into()
+                                );
+                            }"""
+replacement = """
+                            if false && data_mut == Mutability::Shared && *mutability == Mutability::Mut {
+                                return Err(
+                                    "AggregateRawPtr cannot fabricate *mut from *const".into()
+                                );
+                            }"""
+unit_test_name = "ir::tests::body_places::union_and_raw_ptr_aggregates_are_validated"

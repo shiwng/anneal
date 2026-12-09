@@ -316,6 +316,8 @@ pub(super) fn check_drop_glue_tree<'tcx>(
         | ty::Int(_)
         | ty::Uint(_)
         | ty::Float(_)
+        | ty::FnDef(..)
+        | ty::FnPtr(..)
         | ty::Never
         | ty::Ref(..)
         | ty::RawPtr(..) => Ok(()),

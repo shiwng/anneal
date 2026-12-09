@@ -225,13 +225,29 @@ mutual
   compound types have depth `child depth + 1`). `mirTyBeqAt fuel a b` and
   `mirTyEqExact fuel a b` are exact whenever `mirTyDepth a ≤ fuel`. -/
   noncomputable def mirTyDepth : MirTy → Nat
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unit | .never | .char | .ordering
-    | .enum _ | .str | .recSelf _ | .unsupported => 1
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .dynTrait _
+    | .dynMetadata _
+    | .unit
+    | .never
+    | .char
+    | .ordering
+    | .enum _
+    | .str
+    | .recSelf _
+    | .unsupported
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _ => 1
     | .tuple fs => mirTyListDepth fs + 1
     | .ref _ p | .rawPtr _ p | .slice p | .array p _ | .vec p | .box p
     | .rangeTo p | .rangeFrom p | .range p | .option p
     | .recAdt _ p => mirTyDepth p + 1
     | .struct_ _ fs => mirTyListDepth fs + 1
+    | .union_ _ fs => mirTyListDepth fs + 1
     | .adtEnum _ vs => mirTyListDepth vs + 1
 
   /-- Maximum logical nesting depth across a list of `MirTy` values (`0` for
@@ -340,8 +356,8 @@ def isFmtFormatter : MirTy → Bool
   | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
   | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str | .array _ _
   | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .adtEnum _ _ | .nonZero _ _
-  | .float _ | .dynTrait _ | .dynMetadata _ | .unsupported => false
+  | .struct_ _ _ | .union_ _ _ | .recAdt _ _ | .recSelf _ | .adtEnum _ _ | .nonZero _ _
+  | .float _ | .dynTrait _ | .dynMetadata _ | .fnDef _ | .fnPtr _ | .unsupported => false
 
 /-- Single recursive step for `mirTyBeqAt`. -/
 def mirTyBeqStep (ih : MirTy → MirTy → Bool) (a b : MirTy) : Bool :=
@@ -370,12 +386,16 @@ def mirTyBeqStep (ih : MirTy → MirTy → Bool) (a b : MirTy) : Bool :=
   | .option e₁, .option e₂ => ih e₁ e₂
   | .struct_ l₁ fs₁, .struct_ l₂ fs₂ =>
     structLayoutBeq l₁ l₂ && mirTyListBeqWith ih fs₁ fs₂
+  | .union_ l₁ fs₁, .union_ l₂ fs₂ =>
+    structLayoutBeq l₁ l₂ && mirTyListBeqWith ih fs₁ fs₂
   | .recAdt i₁ d₁, .recAdt i₂ d₂ => Nat.beq i₁ i₂ && ih d₁ d₂
   | .recSelf i₁, .recSelf i₂ => Nat.beq i₁ i₂
   | .adtEnum l₁ vs₁, .adtEnum l₂ vs₂ =>
     adtEnumLayoutBeq l₁ l₂ && mirTyListBeqWith ih vs₁ vs₂
   | .dynTrait a₁, .dynTrait a₂ => Nat.beq a₁ a₂
   | .dynMetadata a₁, .dynMetadata a₂ => Nat.beq a₁ a₂
+  | .fnDef i₁, .fnDef i₂ => Nat.beq i₁ i₂
+  | .fnPtr i₁, .fnPtr i₂ => Nat.beq i₁ i₂
   | .unsupported, .unsupported => true
   | _, _ => false
 
@@ -413,6 +433,8 @@ def mirTyEqExactZero (a b : MirTy) : Option Bool :=
   | .recSelf i₁, .recSelf i₂ => some (Nat.beq i₁ i₂)
   | .dynTrait a₁, .dynTrait a₂ => some (Nat.beq a₁ a₂)
   | .dynMetadata a₁, .dynMetadata a₂ => some (Nat.beq a₁ a₂)
+  | .fnDef i₁, .fnDef i₂ => some (Nat.beq i₁ i₂)
+  | .fnPtr i₁, .fnPtr i₂ => some (Nat.beq i₁ i₂)
   | .unsupported, .unsupported => some true
   | .tuple _, .tuple _
   | .ref _ _, .ref _ _
@@ -426,6 +448,7 @@ def mirTyEqExactZero (a b : MirTy) : Option Bool :=
   | .range _, .range _
   | .option _, .option _
   | .struct_ _ _, .struct_ _ _
+  | .union_ _ _, .union_ _ _
   | .recAdt _ _, .recAdt _ _
   | .adtEnum _ _, .adtEnum _ _ => none
   | _, _ => some false
@@ -462,6 +485,9 @@ def mirTyEqExactStep (ih : MirTy → MirTy → Option Bool) (a b : MirTy) :
   | .struct_ l₁ fs₁, .struct_ l₂ fs₂ =>
     if structLayoutBeq l₁ l₂ then mirTyListEqExactWith ih fs₁ fs₂
     else some false
+  | .union_ l₁ fs₁, .union_ l₂ fs₂ =>
+    if structLayoutBeq l₁ l₂ then mirTyListEqExactWith ih fs₁ fs₂
+    else some false
   | .recAdt i₁ d₁, .recAdt i₂ d₂ =>
     if Nat.beq i₁ i₂ then ih d₁ d₂ else some false
   | .recSelf i₁, .recSelf i₂ => some (Nat.beq i₁ i₂)
@@ -470,6 +496,8 @@ def mirTyEqExactStep (ih : MirTy → MirTy → Option Bool) (a b : MirTy) :
     else some false
   | .dynTrait a₁, .dynTrait a₂ => some (Nat.beq a₁ a₂)
   | .dynMetadata a₁, .dynMetadata a₂ => some (Nat.beq a₁ a₂)
+  | .fnDef i₁, .fnDef i₂ => some (Nat.beq i₁ i₂)
+  | .fnPtr i₁, .fnPtr i₂ => some (Nat.beq i₁ i₂)
   | .unsupported, .unsupported => some true
   | _, _ => some false
 
@@ -707,6 +735,8 @@ def sampleTys : List MirTy :=
     .range (.int .isize false),
     .option (.int .i32 false),
     .struct_ sampleLayout [.int .i32 false, .int .i32 false],
+    .union_ { id := 12, size := 4, alignLog2 := 2, fieldOffsets := [0, 0] }
+      [.int .i32 false, .array (.int .i8 false) 4],
     .recAdt 13 (.struct_ sampleLayout [.box (.recSelf 13)]),
     .recSelf 13,
     .adtEnum sampleAdtEnumLayout
@@ -716,6 +746,8 @@ def sampleTys : List MirTy :=
     .dynTrait 5,
     .dynMetadata 5,
     .fmtFormatter,
+    .fnDef 19,
+    .fnPtr 23,
     .unsupported ]
 
 /-- Check pairwise diagonal equality across `tys` under both `mirTyBeqAt` and
@@ -731,7 +763,7 @@ def checkPairwiseMatrix (fuel : Nat) (tys : List MirTy) : Bool :=
         | none => false
       b1 && b2))
 
-/-- All `26 × 26` constructor pairs in `sampleTys` agree under both
+/-- All `28 × 28` constructor pairs in `sampleTys` agree under both
 `mirTyBeqAt 4` and `mirTyEqExact 4` by kernel reduction (`rfl`). -/
 theorem canary_sampleTys_pairwise_parity :
     checkPairwiseMatrix 4 sampleTys = true := rfl

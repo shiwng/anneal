@@ -837,7 +837,8 @@ noncomputable def toMiriRvalue (types : List MirTy) :
   | .aggregateTuple _
   | .aggregateArray _ _ | .repeat_ _ _ _
   | .aggregateRangeTo _ _ | .aggregateRangeFrom _ _
-  | .aggregateRange _ _ _ | .aggregateOption _ _ _ | .aggregateStruct _ _ | .aggregateOrdering _
+  | .aggregateRange _ _ _ | .aggregateOption _ _ _ | .aggregateStruct _ _
+  | .aggregateUnion _ _ _ | .aggregateRawPtr _ _ _ _ | .aggregateOrdering _
   -- Payload enums are Profile v2 only: no `lean-miri` correspondence.
   | .aggregateAdtEnum _ _ _
   | .unsupported =>

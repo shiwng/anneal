@@ -619,7 +619,7 @@ pub fn ok_md_box_drop(_m: ManuallyDrop<Box<u8>>) {}
 pub fn ok_md_live_copy(_w: WrapMdCopy) {}
 #[repr(u8)] #[derive(Copy, Clone)] pub enum Tag { A = 0, B = 1 } pub enum DropPay { A(WithDrop) }
 #[repr(u8)] pub enum DropEnum { A = 0 } impl Drop for DropEnum { fn drop(&mut self) {} }
-pub union U { pub a: u8, pub b: u16 } pub struct WrapUnsize<T: ?Sized>(pub T);
+pub union U { pub a: u8, pub b: u16 } #[repr(packed)] pub union PackedU { pub a: u8, pub b: u16 } pub struct WrapUnsize<T: ?Sized>(pub T);
 pub trait TrLt<'a> { fn ok_lt_const(&self) -> u8; } impl<'a> TrLt<'a> for u8 { fn ok_lt_const(&self) -> u8 { const { 1u8 } } }
 pub fn bad_slice_ci(s: &[u8]) -> u8 { match s { [a, ..] => *a, [] => 0 } } pub fn ok_move_struct(w: WrapBox) -> Box<u8> { w.0 }
 pub fn ok_move_tup_nested(t: ((Box<u8>, u8), u8)) -> Box<u8> { t.0.0 }
@@ -656,7 +656,7 @@ pub fn bad_unsize_wrap(w: &WrapUnsize<[u8; 2]>) -> &WrapUnsize<[u8]> { w } pub f
 pub fn bad_clo_agg(x: u8) -> u8 { let _c = move || x; x }
 pub unsafe fn ok_ptr_rw_copy_swap(s: *const u8, d: *mut u8, o: *mut u8) -> u8 { unsafe { let v = core::ptr::read(s); core::ptr::write(d, v); core::ptr::copy(s, d, 1); core::ptr::swap(d, o); v } }
 pub unsafe fn bad_ptr_read_volatile(p: *const u8) -> u8 { unsafe { core::ptr::read_volatile(p) } }
-pub unsafe fn bad_union_acc(u: &U) -> u8 { unsafe { u.a } } pub fn bad_static_const() -> &'static u8 { &ST }
+pub unsafe fn ok_union_acc(u: &U) -> u8 { unsafe { u.a } } pub unsafe fn bad_union_acc(u: &PackedU) -> u8 { unsafe { u.a } } pub fn bad_static_const() -> &'static u8 { &ST }
 pub fn bad_indirect_ref() -> &'static [u16] { INDIR_SL } pub fn bad_tuple_const() -> &'static (u8, u8) { &(1u8, 2u8) }
 pub unsafe fn bad_asm() { unsafe { core::arch::asm!("") } } #[unsafe(naked)] pub unsafe extern "C" fn bad_naked() { core::arch::naked_asm!("ret") }
 "#;
@@ -671,6 +671,7 @@ pub unsafe fn bad_asm() { unsafe { core::arch::asm!("") } } #[unsafe(naked)] pub
         "ok_move_tup_nested",
         "ok_tup_opt_u32_vec",
         "ok_enum_agg",
+        "ok_union_acc",
         "ok_place_mention",
         "ok_ptr_rw_copy_swap",
         "ok_md_ops",

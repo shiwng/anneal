@@ -546,7 +546,7 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
         } else {
             None
         };
-        let struct_key = if matches!(kind, DefKind::Struct) {
+        let struct_key = if matches!(kind, DefKind::Struct | DefKind::Union) {
             let id = extract::struct_id(tcx, def.to_def_id());
             struct_ids.entry(id).or_default().push(def);
             Some(id)
@@ -620,7 +620,8 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
                 } else if is_stubbed {
                     if visible != canon {
                         let stub_cli = stub_index.explicit_cli_path(def);
-                        if (stub_cli == Some(canon.as_str()) && inst_paths.contains(visible.as_str()))
+                        if (stub_cli == Some(canon.as_str())
+                            && inst_paths.contains(visible.as_str()))
                             || (stub_cli == Some(visible.as_str())
                                 && inst_paths.contains(canon.as_str()))
                         {
@@ -685,14 +686,9 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
             continue;
         }
         let admission = match scope {
-            ir::Scope::Crate { .. } => whole_crate_item(
-                tcx,
-                def,
-                has_body,
-                &exclusion_index,
-                &stub_index,
-                &crate_facts,
-            ),
+            ir::Scope::Crate { .. } => {
+                whole_crate_item(tcx, def, has_body, &exclusion_index, &stub_index, &crate_facts)
+            }
             ir::Scope::SelectedUnit { .. } if is_stubbed => {
                 Err("stubbed items cannot be selected as verified roots".into())
             }
@@ -1136,11 +1132,11 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
                 return Ok(());
             };
             let key = resolved_local.local_def_index.as_u32();
-            let refuse = |reason: String| ir::Unsupported { def_id: key, path: path.clone(), reason };
+            let refuse =
+                |reason: String| ir::Unsupported { def_id: key, path: path.clone(), reason };
             if depth > MAX_INSTANTIATION_DEPTH {
-                self.unsupported.push(refuse(format!(
-                    "instantiation depth exceeds {MAX_INSTANTIATION_DEPTH}"
-                )));
+                self.unsupported
+                    .push(refuse(format!("instantiation depth exceeds {MAX_INSTANTIATION_DEPTH}")));
                 return Ok(());
             }
             if self.instance_indices.len() >= MAX_CALLED_INSTANCES {
@@ -1811,8 +1807,7 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
         }
     }
     if !exclusion_index.is_empty() {
-        for ((def, path, extracted), instance) in
-            state.raw_bodies.iter().zip(&state.raw_instances)
+        for ((def, path, extracted), instance) in state.raw_bodies.iter().zip(&state.raw_instances)
         {
             if extracted.is_external() {
                 continue;
@@ -1948,6 +1943,18 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
         &enum_ids.keys().copied().collect(),
     )
     .map_err(Failure::unsupported)?;
+    let mut synthetic_unions = Vec::new();
+    for body in &bodies {
+        body.collect_synthetic_unions(&mut synthetic_unions);
+    }
+    let union_reserved: BTreeSet<u32> = struct_ids
+        .keys()
+        .chain(enum_ids.keys())
+        .copied()
+        .chain(synthetic_structs.iter().map(|sty| sty.layout().id()))
+        .collect();
+    ir::check_synthetic_union_ids(&synthetic_unions, &union_reserved)
+        .map_err(Failure::unsupported)?;
     // Generic crate-local enum instantiations (`extract::types` keys each by
     // its canonical instantiation) name no definition; refuse any id they
     // share with a local definition, a synthetic struct, or a different
@@ -1956,11 +1963,9 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
     for body in &bodies {
         body.collect_keyed_enums(&mut keyed_enums);
     }
-    let reserved: BTreeSet<u32> = struct_ids
-        .keys()
-        .chain(enum_ids.keys())
-        .copied()
-        .chain(synthetic_structs.iter().map(|sty| sty.layout().id()))
+    let reserved: BTreeSet<u32> = union_reserved
+        .into_iter()
+        .chain(synthetic_unions.iter().map(|uty| uty.layout().id()))
         .collect();
     ir::check_enum_instance_ids(&keyed_enums, &reserved).map_err(Failure::unsupported)?;
     // Defense in depth: confirm `rustc`'s logical environment still matches the
@@ -2064,9 +2069,7 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
     // `check_stdlib_capability` only covers `Assert`-free Profile v1 bodies
     // without runtime overflow checks.
     let has_assert = program.bodies().iter().any(|body| {
-        body.blocks()
-            .iter()
-            .any(|block| matches!(block.terminator, ir::Terminator::Assert { .. }))
+        body.blocks().iter().any(|block| matches!(block.terminator, ir::Terminator::Assert { .. }))
     });
     if stdlib_crate.is_some()
         && (program.mir_profile_version() != 1 || profile.overflow_checks || has_assert)
@@ -2114,10 +2117,8 @@ pub(super) fn collect<'tcx>(tcx: TyCtxt<'tcx>, ctx: &Callbacks<'_>) -> Result<Ca
                 observed_unstable_features: observed_features.manifest_unstable,
                 incomplete_observed_unstable_features: observed_features.manifest_incomplete,
                 stabilized_features_present: observed_features.manifest_stabilized,
-                assumed_stubs: stub_index.sorted_paths_with_visible_owners(
-                    tcx,
-                    &visible_param_owners,
-                ),
+                assumed_stubs: stub_index
+                    .sorted_paths_with_visible_owners(tcx, &visible_param_owners),
                 allow_foreign_exports: args.allow_foreign_exports,
                 externs: declared_externs
                     .iter()

@@ -722,11 +722,16 @@ fn profile_v2_erases_only_dead_locals_of_unsupported_types() {
         assert_eq!(units, erased, "{name}: {body}");
     }
 
-    let fixture = Capture::new(b"pub fn uninit() -> u8 { let _x: fn(); 0 }\n");
+    let fixture = Capture::new(b"pub fn uninit() -> u8 { let _x: &'static dyn Send; 0 }\n");
     let out = fixture.command().arg("--scope=crate").output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let failure = status(&out);
-    assert!(failure.to_string().contains("fn()"), "{failure}");
+    assert!(
+        failure
+            .to_string()
+            .contains("marker-only trait objects without a principal trait are unsupported"),
+        "{failure}"
+    );
 }
 
 #[test]
@@ -1110,35 +1115,35 @@ pub fn no_std_panics(c: bool, a: u32, b: u32) -> u32 {
             "Arguments",
         ),
         (
-            "dead_uninit_fn_ptr_stays_refused",
+            "dead_uninit_dyn_stays_refused",
             &b"pub fn selected() -> u32 {\n\
-                   let _x: fn();\n\
+                   let _x: &'static dyn Send;\n\
                    0\n\
                }\n"[..],
-            "fn()",
+            "marker-only trait objects without a principal trait are unsupported",
         ),
         (
-            "dead_fn_ptr_scope_exiting_into_erased_panic",
+            "dead_dyn_scope_exiting_into_erased_panic",
             &b"pub fn selected(c: bool, x: u32) -> u32 {\n\
                    {\n\
-                       let _dead: fn();\n\
+                       let _dead: &'static dyn Send;\n\
                        if c {\n\
                            return x;\n\
                        }\n\
                    }\n\
                    panic!(\"x={x}\");\n\
                }\n"[..],
-            "fn()",
+            "marker-only trait objects without a principal trait are unsupported",
         ),
         (
-            "dead_fn_ptr_inside_erased_panic_branch",
+            "dead_dyn_inside_erased_panic_branch",
             &b"pub fn selected(c: bool, x: u32) {\n\
                    if !c {\n\
-                       let _dead: fn();\n\
+                       let _dead: &'static dyn Send;\n\
                        panic!(\"x={x}\");\n\
                    }\n\
                }\n"[..],
-            "fn()",
+            "marker-only trait objects without a principal trait are unsupported",
         ),
         (
             "dead_mut_ref_in_raw_ptr_fn_with_erased_panic",
@@ -1419,20 +1424,21 @@ fn panic_abort_elides_dead_cleanup_blocks_for_rust_abi_and_fails_closed_otherwis
     );
     c_cap.assert_no_capture_artifacts();
 
-    // Negative 3: Unrelated dead unsupported locals (`fn()`) and live custom
-    // `Drop` impls stay refused under `--panic=abort` even with cleanup blocks.
+    // Negative 3: Unrelated dead unsupported locals (`&'static dyn Send`) and
+    // live custom `Drop` impls stay refused under `--panic=abort` even with
+    // cleanup blocks.
     for (name, bad_src, needle) in [
         (
-            "dead-fn-ptr-alongside-cleanup",
+            "dead-dyn-alongside-cleanup",
             &b"extern crate alloc;\n\
                unsafe extern \"C-unwind\" { fn foreign_may_unwind() -> !; }\n\
                pub fn selected(flag: bool, x: u32) -> u32 {\n\
-                   let _dead: fn();\n\
+                   let _dead: &'static dyn Send;\n\
                    let _v = alloc::vec::Vec::<u8>::new();\n\
                    if flag { unsafe { foreign_may_unwind() } }\n\
                    x\n\
                }\n"[..],
-            "unsupported type",
+            "marker-only trait objects without a principal trait are unsupported",
         ),
         (
             "custom-drop-impl-under-abort",

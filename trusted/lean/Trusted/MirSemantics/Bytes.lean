@@ -418,6 +418,14 @@ noncomputable def evalConstLitV2 (ty : MirTy) (lit : ConstLit) :
       .error .unsupported
     else
       .ok (.scalar ⟨w.bitsWidth, false, truncateBits w.bitsWidth bits⟩)
+  | .fnDef _, .zeroSized => .ok .unit
+  | .fnPtr _, .scalar bits =>
+    if truncateBits .isize bits != bits then
+      .error .unsupported
+    else if Nat.beq bits.toNat 0 then
+      .error .undefined
+    else
+      .ok (.scalar ⟨.isize, false, truncateBits .isize bits⟩)
   | _, _ => evalConstLit ty lit
 
 /-- Accumulate uniform provenance across remaining bytes of an encoded pointer.
@@ -874,12 +882,27 @@ mutual
         | some _ =>
           encodeStructFieldsV2 endian (List.replicate l.size .uninit)
             l.fieldOffsets fs vs
+      | .union_ l fs, .bytes data =>
+        if !isSupportedV2DataTy (.union_ l fs) then
+          .error .unsupported
+        else
+          match layoutOfTyV2 (.union_ l fs) with
+          | none => .error .unsupported
+          | some lay =>
+            if !Nat.beq data.length lay.size || !unionBytesNoProv data then
+              .error .unsupported
+            else
+              .ok data
       | .recAdt _ defn, v => encodeValV2 endian defn v
       | .nonZero w _, .scalar sv =>
         .ok ((encodeUInt endian w.byteSize sv.bits.toNat).map
           (fun b => AllocByte.init b none))
       | .float w, .scalar sv =>
         .ok ((encodeUInt endian w.bitsWidth.byteSize sv.bits.toNat).map
+          (fun b => AllocByte.init b none))
+      | .fnDef _, .unit => .ok []
+      | .fnPtr _, .scalar sv =>
+        .ok ((encodeUInt endian 8 sv.bits.toNat).map
           (fun b => AllocByte.init b none))
       -- A payload enum encodes its variant's payload struct, then its tag
       -- (`adtFinishEncodeV2`).
@@ -1151,6 +1174,17 @@ mutual
           | .error k => .error k
           | .ok none => .ok none
           | .ok (some vs) => .ok (some (.tuple vs))
+    | .union_ l fs, bytes =>
+      if !isSupportedV2DataTy (.union_ l fs) then
+        .error .unsupported
+      else
+        match layoutOfTyV2 (.union_ l fs) with
+        | none => .error .unsupported
+        | some lay =>
+          if !Nat.beq bytes.length lay.size || !unionBytesNoProv bytes then
+            .error .unsupported
+          else
+            .ok (some (.bytes bytes))
     | .nonZero w s, bytes =>
       if !Nat.beq bytes.length w.byteSize then
         .error .unsupported
@@ -1170,6 +1204,22 @@ mutual
         | none => .ok none
         | some raw =>
           match evalConstLitV2 (.float w)
+              (.scalar (BitVec.ofNat 128 (decodeUInt endian raw))) with
+          | .ok v => .ok (some v)
+          | .error k => .error k
+    | .fnDef _, bytes =>
+      if !Nat.beq bytes.length 0 then
+        .error .unsupported
+      else
+        .ok (some .unit)
+    | .fnPtr id, bytes =>
+      if !Nat.beq bytes.length 8 then
+        .error .unsupported
+      else
+        match initBytes? bytes with
+        | none => .ok none
+        | some raw =>
+          match evalConstLitV2 (.fnPtr id)
               (.scalar (BitVec.ofNat 128 (decodeUInt endian raw))) with
           | .ok v => .ok (some v)
           | .error k => .error k

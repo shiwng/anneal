@@ -837,4 +837,13 @@ theorem refute_enum_fmt_formatter_guards :
     isSupportedV2LocalTy (.ref .shared .fmtFormatter) = false :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Guard `enum_v2_check_val_fnptr_nonnull`: `checkValV2` rejects a null
+64-bit scalar at `MirTy.fnPtr`, accepts a non-zero 64-bit unsigned scalar, and
+accepts `Val.unit` at `MirTy.fnDef`. -/
+theorem refute_enum_v2_check_val_fnptr_nonnull :
+    checkValV2 (.scalar ⟨.isize, false, BitVec.ofNat 128 0⟩) (.fnPtr 7) = false ∧
+    checkValV2 (.scalar ⟨.isize, false, BitVec.ofNat 128 1⟩) (.fnPtr 7) = true ∧
+    checkValV2 .unit (.fnDef 11) = true :=
+  ⟨rfl, rfl, rfl⟩
+
 end GuardMutation

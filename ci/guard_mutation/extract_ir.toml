@@ -224,9 +224,9 @@ description = "dead_local_ty erases only a local that nothing mentions, so a loc
 anchor = "    if idx <= arg_count || mentioned {"
 replacement = "    if idx <= arg_count {"
 negative_source = """
-pub fn selected() -> u8 { let _x: fn(); 0 }
+pub fn selected() -> u8 { let _x: &'static dyn Send; 0 }
 """
-expected_baseline_diagnostic = "fn()"
+expected_baseline_diagnostic = "dyn ["
 
 [[guards]]
 guard_id = "capture_adt_mut_downcast_niche_untagged"

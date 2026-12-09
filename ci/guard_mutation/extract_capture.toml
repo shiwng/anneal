@@ -297,7 +297,7 @@ pub enum K { B }
 impl core::fmt::Display for S {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         impl K {
-            pub fn evil() -> fn() { loop {} }
+            pub fn evil() -> &'static dyn Send { loop {} }
         }
         f.write_str("s")
     }
@@ -305,7 +305,7 @@ impl core::fmt::Display for S {
 pub fn zero() -> u64 { 0 }
 """
 capture_scope = "crate"
-expected_baseline_diagnostic = "unsupported type: Binder { value: fn()"
+expected_baseline_diagnostic = "unsupported type: dyn ["
 exclude_traits = ["core::fmt::Display"]
 
 [[guards]]
@@ -468,14 +468,14 @@ pub enum S { A }
 impl core::fmt::Display for S {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         #[allow(dead_code)]
-        unsafe fn poke() -> fn() { loop {} }
+        unsafe fn poke() -> &'static dyn Send { loop {} }
         f.write_str("s")
     }
 }
 pub fn zero() -> u64 { 0 }
 """
 capture_scope = "crate"
-expected_baseline_diagnostic = "unsupported type: Binder { value: fn()"
+expected_baseline_diagnostic = "unsupported type: dyn ["
 exclude_traits = ["core::fmt::Display"]
 
 [[guards]]

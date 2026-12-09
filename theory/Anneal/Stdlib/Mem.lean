@@ -256,6 +256,14 @@ private theorem layoutOfPtrOrRangeV2_aligned {ty : MirTy} {lay : LayoutData}
   | dynMetadata _ =>
     unfold layoutOfPtrOrRangeV2 at h
     injection h with hEq; subst hEq; unfold specAlignOf; rfl
+  | fnDef _ =>
+    unfold layoutOfPtrOrRangeV2 at h
+    injection h with hEq; subst hEq
+    unfold specAlignOf; rfl
+  | fnPtr _ =>
+    unfold layoutOfPtrOrRangeV2 at h
+    injection h with hEq; subst hEq
+    unfold intLayout specAlignOf; rfl
   | _ => unfold layoutOfPtrOrRangeV2 at h; cases h
 
 /-- Every Profile v2 array/struct/ADT/handle layout
@@ -293,6 +301,20 @@ theorem layoutOfArrayV2_aligned :
         dsimp only
         exact (nat_beq_iff _ 0).mp
           (bool_and_right (bool_and_left hCond))
+  | union_ l fields =>
+    unfold layoutOfArrayV2 at h
+    cases hCond : (!fields.isEmpty && Nat.blt l.size structSizeBound &&
+        Nat.ble l.alignLog2 29 &&
+        Nat.beq (Nat.mod l.size (Nat.pow 2 l.alignLog2)) 0 &&
+        unionFieldSpansOkV2 l.size l.alignLog2 l.fieldOffsets fields) with
+    | false => rw [hCond] at h; cases h
+    | true =>
+      rw [hCond] at h
+      injection h with hEq; subst hEq
+      unfold specAlignOf
+      dsimp only
+      exact (nat_beq_iff _ 0).mp
+        (bool_and_right (bool_and_left hCond))
   | box pt =>
     unfold layoutOfArrayV2 at h
     cases hU : isUnsizedTy pt <;>
@@ -404,7 +426,7 @@ theorem layoutOfTyV2_aligned {ty : MirTy} {lay : LayoutData}
             unfold specAlignOf
             dsimp only
             rw [nat_add_mod_self_left, hDiv]
-    | struct_ _ _ | recAdt _ _ | adtEnum _ _ =>
+    | struct_ _ _ | union_ _ _ | recAdt _ _ | adtEnum _ _ =>
       dsimp only at h; exact layoutOfArrayV2_aligned h
     | recSelf _ => dsimp only at h; cases h
     | _ =>

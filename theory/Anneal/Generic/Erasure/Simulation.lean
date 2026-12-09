@@ -149,7 +149,7 @@ private theorem openLiveUninitSlot_slotRel (prog : OpenProgram)
       | bool | int _ _ | never | char | ordering | tuple _ | ref _ _
       | rawPtr _ _ | slice _ | str | rangeTo _ | rangeFrom _ | array _ _
       | unsupported | option _ | range _ | box _ | vec _
-      | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+      | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
           exact .inr (.inl ⟨rfl, rfl⟩)
   | none =>
       cases hM : eraseOpenTy
@@ -167,7 +167,7 @@ private theorem openLiveUninitSlot_slotRel (prog : OpenProgram)
       | bool | int _ _ | never | char | ordering | tuple _ | ref _ _
       | rawPtr _ _ | slice _ | str | rangeTo _ | rangeFrom _ | array _ _
       | unsupported | option _ | range _ | box _ | vec _
-      | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+      | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
           exact .inr (.inl ⟨rfl, rfl⟩)
 
 private theorem localsRel_getElem? (prog : OpenProgram) (σ : List OpenMirTy) :
@@ -1689,6 +1689,10 @@ mutual
         dsimp only [MirTy.beq]
         rw [structLayout_beq_self l, mirTyList_beq_self fs]
         rfl
+    | .union_ l fs => by
+        dsimp only [MirTy.beq]
+        rw [structLayout_beq_self l, mirTyList_beq_self fs]
+        rfl
     | .recAdt i d => by
         dsimp only [MirTy.beq]
         rw [nat_beq_self i, mirTy_beq_self d]
@@ -1706,6 +1710,8 @@ mutual
         dsimp only [MirTy.beq]
         cases w <;> rfl
     | .dynTrait tid | .dynMetadata tid => nat_beq_self tid
+    | .fnDef i => nat_beq_self i
+    | .fnPtr i => nat_beq_self i
 
   private theorem mirTyList_beq_self :
       ∀ fs : List MirTy, MirTy.beqList fs fs = true

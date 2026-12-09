@@ -14,19 +14,10 @@ use super::types::{ConstLit, IntTy, IntWidth, Mutability, Ty};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlaceElem {
     Deref,
-    Field {
-        index: usize,
-        ty: Ty,
-    },
-    ConstantIndex {
-        offset: usize,
-        min_length: usize,
-        from_end: bool,
-    },
+    Field { index: usize, ty: Ty },
+    ConstantIndex { offset: usize, min_length: usize, from_end: bool },
     Downcast { variant_idx: usize },
-    Index {
-        local: u32,
-    },
+    Index { local: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -228,6 +219,17 @@ pub enum Rvalue {
         ty: Ty,
         fields: Vec<Operand>,
     },
+    AggregateUnion {
+        union_ty: Ty,
+        field_idx: usize,
+        val: Operand,
+    },
+    AggregateRawPtr {
+        pointee_ty: Ty,
+        mutability: Mutability,
+        data_ptr: Operand,
+        meta: Operand,
+    },
     Repeat {
         operand: Operand,
         elem_ty: Ty,
@@ -295,6 +297,12 @@ impl Rvalue {
             Self::AggregateStruct { ty, fields } => {
                 1 + ty.ast_nodes() + fields.iter().map(Operand::ast_nodes).sum::<usize>()
             }
+            Self::AggregateUnion { union_ty, val, .. } => {
+                1 + union_ty.ast_nodes() + val.ast_nodes()
+            }
+            Self::AggregateRawPtr { pointee_ty, data_ptr, meta, .. } => {
+                1 + pointee_ty.ast_nodes() + data_ptr.ast_nodes() + meta.ast_nodes()
+            }
             Self::AggregateOption { inner_ty, payload, .. } => {
                 1 + inner_ty.ast_nodes() + payload.as_ref().map_or(0, |op| op.ast_nodes())
             }
@@ -308,11 +316,23 @@ impl Rvalue {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Statement {
-    Assign { local: u32, value: Rvalue },
-    AssignPlace { place: Place, value: Rvalue },
-    StorageLive { local: u32 },
-    StorageDead { local: u32 },
-    PlaceMention { local: u32 },
+    Assign {
+        local: u32,
+        value: Rvalue,
+    },
+    AssignPlace {
+        place: Place,
+        value: Rvalue,
+    },
+    StorageLive {
+        local: u32,
+    },
+    StorageDead {
+        local: u32,
+    },
+    PlaceMention {
+        local: u32,
+    },
     /// A `PlaceMention` of a place with at least one projection
     /// (`Trusted.MirAst.StatementKind.placeMention`), such as the
     /// `PlaceMention((*_2).3)` that `let _ = (*p).f;` or `match (*p).f { .. }`
@@ -321,7 +341,9 @@ pub enum Statement {
     /// `Trusted.MirSemantics.evalStatementV2` evaluates it as a non-moving
     /// read and discards the value. [`super::Body::try_new`] checks the place
     /// as a read operand.
-    PlaceMentionPlace { place: Place },
+    PlaceMentionPlace {
+        place: Place,
+    },
     Nop,
 }
 
@@ -341,7 +363,12 @@ impl Statement {
 
 /// Check static operand and destination typing for [`Rvalue::Binary`], matching
 /// `Trusted.MirSemantics.evalBinOp` and `writePlace`.
-pub(super) fn check_binary_types(op: BinOp, l_ty: &Ty, r_ty: &Ty, dst_ty: &Ty) -> Result<(), String> {
+pub(super) fn check_binary_types(
+    op: BinOp,
+    l_ty: &Ty,
+    r_ty: &Ty,
+    dst_ty: &Ty,
+) -> Result<(), String> {
     match op {
         BinOp::Shl | BinOp::ShlUnchecked | BinOp::Shr | BinOp::ShrUnchecked => match (l_ty, r_ty) {
             (Ty::Int(l_ity), Ty::Int(_)) if *dst_ty == Ty::Int(*l_ity) => Ok(()),
@@ -390,7 +417,7 @@ pub(super) fn check_binary_types(op: BinOp, l_ty: &Ty, r_ty: &Ty, dst_ty: &Ty) -
         },
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
             if l_ty == r_ty
-                && matches!(l_ty, Ty::Int(_) | Ty::Bool | Ty::Char)
+                && matches!(l_ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::FnPtr { .. })
                 && *dst_ty == Ty::Bool
             {
                 Ok(())
@@ -423,9 +450,7 @@ pub(super) fn check_binary_types(op: BinOp, l_ty: &Ty, r_ty: &Ty, dst_ty: &Ty) -
             {
                 Ok(())
             }
-            _ => Err(format!(
-                "invalid pointer offset types: ({l_ty:?}, {r_ty:?}) -> {dst_ty:?}"
-            )),
+            _ => Err(format!("invalid pointer offset types: ({l_ty:?}, {r_ty:?}) -> {dst_ty:?}")),
         },
     }
 }
@@ -435,16 +460,9 @@ pub(super) fn check_binary_types(op: BinOp, l_ty: &Ty, r_ty: &Ty, dst_ty: &Ty) -
 pub(super) fn check_unary_types(op: UnOp, op_ty: &Ty, dst_ty: &Ty) -> Result<(), String> {
     if op == UnOp::PtrMetadata {
         return match op_ty {
-            Ty::Ref {
-                mutability,
-                pointee,
-            } => match (&**pointee, mutability) {
+            Ty::Ref { mutability, pointee } => match (&**pointee, mutability) {
                 (Ty::Slice { .. }, _) | (Ty::Str, Mutability::Shared)
-                    if *dst_ty
-                        == Ty::Int(IntTy {
-                            width: IntWidth::Isize,
-                            signed: false,
-                        }) =>
+                    if *dst_ty == Ty::Int(IntTy { width: IntWidth::Isize, signed: false }) =>
                 {
                     Ok(())
                 }
@@ -454,20 +472,14 @@ pub(super) fn check_unary_types(op: UnOp, op_ty: &Ty, dst_ty: &Ty) -> Result<(),
                     Ok(())
                 }
                 (pt, _) if pt.is_sized() && *dst_ty == Ty::Unit => Ok(()),
-                _ => Err(format!(
-                    "invalid PtrMetadata destination {dst_ty:?} for {op_ty:?}"
-                )),
+                _ => Err(format!("invalid PtrMetadata destination {dst_ty:?} for {op_ty:?}")),
             },
             Ty::RawPtr { pointee, .. } => match &**pointee {
                 // A raw `str` pointer's metadata is its byte length, like a
                 // raw slice pointer's element count; neither read validates
                 // the target (`Trusted.MirSemantics.evalRvalueV2`).
                 Ty::Slice { .. } | Ty::Str
-                    if *dst_ty
-                        == Ty::Int(IntTy {
-                            width: IntWidth::Isize,
-                            signed: false,
-                        }) =>
+                    if *dst_ty == Ty::Int(IntTy { width: IntWidth::Isize, signed: false }) =>
                 {
                     Ok(())
                 }
@@ -477,9 +489,7 @@ pub(super) fn check_unary_types(op: UnOp, op_ty: &Ty, dst_ty: &Ty) -> Result<(),
                     Ok(())
                 }
                 pt if pt.is_sized() && *dst_ty == Ty::Unit => Ok(()),
-                _ => Err(format!(
-                    "invalid PtrMetadata destination {dst_ty:?} for {op_ty:?}"
-                )),
+                _ => Err(format!("invalid PtrMetadata destination {dst_ty:?} for {op_ty:?}")),
             },
             _ => Err(format!("invalid PtrMetadata operand type {op_ty:?}")),
         };
@@ -549,7 +559,12 @@ pub enum AliasingMode {
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_const_eval/src/interpret/cast.rs#L240-L256
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_middle/src/mir/syntax.rs#L1499-L1500
 #[cfg(test)]
-pub(super) fn check_cast_types(kind: CastKind, src_ty: &Ty, cast_ty: &Ty, dst_ty: &Ty) -> Result<(), String> {
+pub(super) fn check_cast_types(
+    kind: CastKind,
+    src_ty: &Ty,
+    cast_ty: &Ty,
+    dst_ty: &Ty,
+) -> Result<(), String> {
     check_cast_types_for_mode(kind, src_ty, cast_ty, dst_ty, AliasingMode::NoAliasingV2)
 }
 
@@ -565,14 +580,9 @@ pub(super) fn check_cast_types_for_mode(
     }
     match (kind, src_ty, cast_ty) {
         (CastKind::IntToInt, Ty::Int(_) | Ty::Bool | Ty::Char, Ty::Int(_)) => Ok(()),
-        (
-            CastKind::IntToInt,
-            Ty::Int(IntTy {
-                width: IntWidth::I8,
-                signed: false,
-            }),
-            Ty::Char,
-        ) => Ok(()),
+        (CastKind::IntToInt, Ty::Int(IntTy { width: IntWidth::I8, signed: false }), Ty::Char) => {
+            Ok(())
+        }
         (CastKind::PtrToPtr, Ty::Ref { .. }, _) => Err(format!(
             "PtrToPtr cast from reference {src_ty:?} is unsupported: runtime MIR \
              expresses reference-to-raw-pointer conversion as `&raw (*r)`, \
@@ -580,14 +590,8 @@ pub(super) fn check_cast_types_for_mode(
         )),
         (
             CastKind::PtrToPtr,
-            Ty::RawPtr {
-                mutability: Mutability::Shared,
-                ..
-            },
-            Ty::RawPtr {
-                mutability: Mutability::Mut,
-                ..
-            },
+            Ty::RawPtr { mutability: Mutability::Shared, .. },
+            Ty::RawPtr { mutability: Mutability::Mut, .. },
         ) if mode == AliasingMode::NoAliasingV2 => Err(format!(
             "PtrToPtr cast from {src_ty:?} to {cast_ty:?} is unsupported: \
              Profile v2 models no aliasing rules, so it refuses `*const T` to \
@@ -621,9 +625,7 @@ pub(super) fn check_cast_types_for_mode(
             (Ty::Str, d) if d.is_sized() => Ok(()),
             (Ty::Slice { elem }, d) if elem.is_sized() && d.is_sized() => Ok(()),
             (s, d) if s.is_sized() && d.is_sized() => Ok(()),
-            _ => Err(format!(
-                "unsupported PtrToPtr cast from {src_ty:?} to {cast_ty:?}"
-            )),
+            _ => Err(format!("unsupported PtrToPtr cast from {src_ty:?} to {cast_ty:?}")),
         },
         (
             CastKind::IntToPtr,
@@ -637,24 +639,12 @@ pub(super) fn check_cast_types_for_mode(
         ) if pointee.is_sized() => refuse_overflow_pair_pointee(pointee, "PtrToInt cast"),
         (CastKind::Unsize, src_ptr, dst_ptr) => match (src_ptr, dst_ptr) {
             (
-                Ty::Ref {
-                    mutability: src_mut,
-                    pointee: src_pt,
-                },
-                Ty::Ref {
-                    mutability: dst_mut,
-                    pointee: dst_pt,
-                },
+                Ty::Ref { mutability: src_mut, pointee: src_pt },
+                Ty::Ref { mutability: dst_mut, pointee: dst_pt },
             )
             | (
-                Ty::RawPtr {
-                    mutability: src_mut,
-                    pointee: src_pt,
-                },
-                Ty::RawPtr {
-                    mutability: dst_mut,
-                    pointee: dst_pt,
-                },
+                Ty::RawPtr { mutability: src_mut, pointee: src_pt },
+                Ty::RawPtr { mutability: dst_mut, pointee: dst_pt },
             ) => match (&**src_pt, &**dst_pt) {
                 (Ty::Array { elem: e1, .. }, Ty::Slice { elem: e2 })
                     if e1 == e2
@@ -675,13 +665,9 @@ pub(super) fn check_cast_types_for_mode(
                 {
                     Ok(())
                 }
-                _ => Err(format!(
-                    "unsupported Unsize cast from {src_ty:?} to {cast_ty:?}"
-                )),
+                _ => Err(format!("unsupported Unsize cast from {src_ty:?} to {cast_ty:?}")),
             },
-            _ => Err(format!(
-                "unsupported Unsize cast from {src_ty:?} to {cast_ty:?}"
-            )),
+            _ => Err(format!("unsupported Unsize cast from {src_ty:?} to {cast_ty:?}")),
         },
         (CastKind::BoxAsRawPtr, _, _) => Err(format!(
             "raw pointer {cast_ty:?} from a `Box` dereference mixes a `Box` with a \
@@ -690,10 +676,7 @@ pub(super) fn check_cast_types_for_mode(
         (
             CastKind::BoxAsRef,
             Ty::Box { pointee: src_pt },
-            Ty::Ref {
-                mutability: Mutability::Shared,
-                pointee: dst_pt,
-            },
+            Ty::Ref { mutability: Mutability::Shared, pointee: dst_pt },
         ) if src_pt == dst_pt => Ok(()),
         // Plain data-to-data transmutes of equal layout size execute via
         // `encodeValV2` / `decodeValV2`, which preserves padding as uninit and
@@ -785,8 +768,6 @@ pub(super) fn check_cast_types_for_mode(
                 )),
             }
         }
-        _ => Err(format!(
-            "unsupported cast {kind:?} from {src_ty:?} to {cast_ty:?}"
-        )),
+        _ => Err(format!("unsupported cast {kind:?} from {src_ty:?} to {cast_ty:?}")),
     }
 }

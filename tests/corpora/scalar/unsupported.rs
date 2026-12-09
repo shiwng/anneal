@@ -10,7 +10,7 @@ pub fn zero() -> u64 {
     0
 }
 
-pub fn unsupported(value: fn()) -> usize {
+pub fn unsupported(value: &'static dyn Send) -> usize {
     let _ = value;
     0
 }

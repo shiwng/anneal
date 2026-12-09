@@ -519,7 +519,7 @@ theorem symCastIntToInt_sound {v res : SymVal} {castTy : MirTy}
       | bool | unit | never | char | ordering | enum _ | tuple _
       | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
       | unsupported | option _ | range _ | box _ | vec _ | struct_ _ _
-      | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+      | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
         cases h
 
 /-- Symbolic local slot (uninitialized/initialized immediate or dead; indirect
@@ -552,7 +552,7 @@ theorem liveSymUninitSlot_eval (env : SymEnv) (ty : MirTy) :
   | bool | int _ _ | char | ordering | unit | never | tuple _ | ref _ _
   | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
   | unsupported | option _ | range _ | box _ | vec _ | struct_ _ _
-  | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter => rfl
+  | recAdt _ _ | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ => rfl
 
 /-- Symbolic single-frame MIR execution state (always at `defId = 0`, `mem =
 entryMemory`, `callerMem = ⟨[]⟩`). -/
@@ -780,7 +780,7 @@ theorem symRvalue_sound {tys : List MirTy} {ls ls' : List SymSlot}
   | aggregateArray _ _
   | repeat_ _ _ _ | useRetag _ | aggregateRangeTo _ _ | aggregateRangeFrom _ _
   | unsupported | aggregateOption _ _ _ | aggregateRange _ _ _
-  | aggregateStruct _ _ | aggregateOrdering _ | aggregateAdtEnum _ _ _ => cases h
+  | aggregateStruct _ _ | aggregateOrdering _ | aggregateAdtEnum _ _ _ | aggregateUnion _ _ _ | aggregateRawPtr _ _ _ _ => cases h
   | cast ck a castTy =>
     cases ck with
     | ptrToPtr | intToPtr | ptrToInt | unsize | unsupported | boxAsRef | transmute => cases h
@@ -1006,7 +1006,7 @@ theorem symRvalue_sound {tys : List MirTy} {ls ls' : List SymSlot}
                 | rawPtr _ _ | slice _ | str | array _ _ | rangeTo _ | rangeFrom _
                 | unsupported | option _ | range _ | box _ | vec _
                 | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _
-                | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+                | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
                   rw [ht, hs] at h; cases h
 
 /-- Symbolic `evalStatement`. -/

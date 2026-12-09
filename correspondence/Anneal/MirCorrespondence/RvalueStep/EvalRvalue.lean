@@ -360,6 +360,29 @@ theorem evalRvalueIntoPlace_ref_eq (rp : RefProg) (c : Choice)
           | some _ =>
             rw [h_ty, h_ops] at h_rv; injection h_rv with h_eq; subst h_eq
             exact ⟨_, _, h_copy_for_deref_err, rfl⟩
+      | aggregateUnion tyId _ rval =>
+        dsimp only [decodeRvalue, optMap2] at h_rv
+        cases h_ty : MirSemantics.getElem? rp.types tyId with
+        | none => rw [h_ty] at h_rv; cases h_rv
+        | some _ =>
+          cases h_val : decodeOperand rp.types rval with
+          | none => rw [h_ty, h_val] at h_rv; cases h_rv
+          | some _ =>
+            rw [h_ty, h_val] at h_rv; injection h_rv with h_eq; subst h_eq
+            exact ⟨_, _, h_copy_for_deref_err, rfl⟩
+      | aggregateRawPtr tyId _ rdata rmeta =>
+        dsimp only [decodeRvalue] at h_rv
+        cases h_ty : MirSemantics.getElem? rp.types tyId with
+        | none => rw [h_ty] at h_rv; cases h_rv
+        | some _ =>
+          cases h_d : decodeOperand rp.types rdata with
+          | none => rw [h_ty, h_d] at h_rv; cases h_rv
+          | some _ =>
+            cases h_m : decodeOperand rp.types rmeta with
+            | none => rw [h_ty, h_d, h_m] at h_rv; cases h_rv
+            | some _ =>
+              rw [h_ty, h_d, h_m] at h_rv; injection h_rv with h_eq; subst h_eq
+              exact ⟨_, _, h_copy_for_deref_err, rfl⟩
       | aggregateOrdering _ =>
         injection h_rv with h_eq; subst h_eq
         exact ⟨_, _, h_copy_for_deref_err, rfl⟩
@@ -1038,7 +1061,7 @@ theorem evalRvalueIntoPlace_ref_eq (rp : RefProg) (c : Choice)
                   | rawPtr _ _ | slice _ | vec _ | box _ | str | array _ _ | rangeTo _
                   | rangeFrom _ | range _ | option _ | unsupported
                   | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _
-                  | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+                  | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | fnDef _ | fnPtr _ | union_ _ _ =>
                     rw [eStateM_bind_err (h_dl_non_enum _ rfl h_src_res)]
                     exact ⟨_, _, rfl, rfl⟩
                   | ordering =>

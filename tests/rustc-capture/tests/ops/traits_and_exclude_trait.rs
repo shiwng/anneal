@@ -677,14 +677,12 @@ fn exclude_trait_refuses_non_allowlisted_select_spoof_and_unsafe_nested_items() 
     let spoof = Capture::new(
         b"pub mod core {\n\
               pub mod fmt {\n\
-                  pub trait Debug { fn bad(&self) -> fn(); }\n\
+                  pub trait Debug { fn bad(&self) -> &'static dyn Send; }\n\
               }\n\
           }\n\
           pub enum S { A }\n\
           impl crate::core::fmt::Debug for S {\n\
-              fn bad(&self) -> fn() { spoof_target }\n\
-          }\n\
-          fn spoof_target() {\n\
+              fn bad(&self) -> &'static dyn Send { &() }\n\
           }\n\
           pub fn zero() -> u64 { 0 }\n",
     );
@@ -697,7 +695,7 @@ fn exclude_trait_refuses_non_allowlisted_select_spoof_and_unsafe_nested_items() 
         "local Debug trait spoof",
         &spoof,
         &out,
-        "unsupported type: Binder { value: fn()",
+        "marker-only trait objects without a principal trait are unsupported",
     );
 
     // Crate-wide escape hatches nested inside an excluded impl stay refused.
@@ -857,13 +855,13 @@ fn exclude_trait_keeps_unsafe_and_asm_items_required() {
 
     // A nested `unsafe fn` may perform unsafe operations without an `unsafe`
     // block, so its signature alone keeps it required (here it then fails
-    // for its own reason, a function-pointer return).
+    // for its own reason, a trait-object return).
     let unsafe_fn = Capture::new(
         b"pub enum S { A }\n\
           impl core::fmt::Display for S {\n\
               fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {\n\
                   #[allow(dead_code)]\n\
-                  unsafe fn poke() -> fn() { panic!() }\n\
+                  unsafe fn poke() -> &'static dyn Send { panic!() }\n\
                   f.write_str(\"s\")\n\
               }\n\
           }\n\

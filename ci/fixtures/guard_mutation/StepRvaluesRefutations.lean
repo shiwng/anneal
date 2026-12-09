@@ -1305,4 +1305,68 @@ theorem refute_tb_ptr_expose_restores_tag :
      | _ => False) :=
   trivial
 
+/-- Guard `step_v2_bits_transmute_fnptr_width`: `CastKind::Transmute` between
+an integer and `MirTy.fnPtr` admits only 64-bit integers (`i64`/`u64`/`isize`/
+`usize`), faults `.undefined` when transmuting `0` into `MirTy.fnPtr`, and
+preserves non-zero 64-bit bit patterns exactly. -/
+theorem refute_step_v2_bits_transmute_fnptr_width :
+    isBitsTransmutePairV2 (.int .i32 false) (.fnPtr 7) = false ∧
+    isBitsTransmutePairV2 (.int .isize false) (.fnPtr 7) = true ∧
+    evalBitsTransmuteV2 (.int .isize false)
+        (.scalar ⟨.isize, false, BitVec.ofNat 128 0⟩) (.fnPtr 7) =
+      .error .undefined ∧
+    evalBitsTransmuteV2 (.int .isize false)
+        (.scalar ⟨.isize, false, BitVec.ofNat 128 0x1000⟩) (.fnPtr 7) =
+      .ok (.scalar ⟨.isize, false, BitVec.ofNat 128 0x1000⟩) :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Test union `union U32OrU64 { small: u32, wide: u64 }` (size 8, align 8). -/
+noncomputable def rvUnionU32U64Ty : MirTy :=
+  .union_ ⟨901, 8, 3, [0, 0]⟩ [.int .i32 false, .int .i64 false]
+
+/-- Guard `step_v2_aggregate_union_uninit_tail`: building an 8-byte union from
+its 4-byte `u32` field leaves bytes `4..8` `.uninit`, so reading the 8-byte
+`u64` field faults `.undefined`, while reading the 4-byte `u32` field succeeds,
+and a destination type mismatch fails closed `.unsupported`. -/
+theorem refute_step_v2_aggregate_union_uninit_tail :
+    let tys : List MirTy := [rvUnionU32U64Ty, .int .i32 false]
+    let locals : List LocalSlot :=
+      [.immediate none, .immediate (some (.scalar ⟨.i32, false, BitVec.ofNat 128 0x04030201⟩))]
+    let uVal : Val := .bytes [
+      .init 1 none, .init 2 none, .init 3 none, .init 4 none,
+      .uninit, .uninit, .uninit, .uninit]
+    evalRvalueV2 tys locals MemoryState.empty rvUnionU32U64Ty
+      (.aggregateUnion rvUnionU32U64Ty 0 (.copy { localId := 1, projection := [] })) =
+      .ok (uVal, locals, MemoryState.empty) ∧
+    projectOneElemV2 rvUnionU32U64Ty uVal (.field 1 (.int .i64 false)) =
+      .error .undefined ∧
+    projectOneElemV2 rvUnionU32U64Ty uVal (.field 0 (.int .i32 false)) =
+      .ok (.int .i32 false, .scalar ⟨.i32, false, BitVec.ofNat 128 0x04030201⟩) ∧
+    evalRvalueV2 tys locals MemoryState.empty (.int .i64 false)
+      (.aggregateUnion rvUnionU32U64Ty 0 (.copy { localId := 1, projection := [] })) =
+      .error .unsupported :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Guard `step_v2_aggregate_raw_ptr_no_const_to_mut`: `Rvalue.aggregateRawPtr`
+refuses fabricating `*mut [u8]` from a `*const ()` data pointer, while building
+`*const [u8]` from `*const ()` + `usize` produces `.slicePtr p len`. -/
+theorem refute_step_v2_aggregate_raw_ptr_no_const_to_mut :
+    let sliceU8 : MirTy := .slice (.int .i8 false)
+    let p : PtrVal := ⟨some 7, 16, .isize⟩
+    let tys : List MirTy :=
+      [.rawPtr .mut sliceU8, .rawPtr .shared .unit, .int .isize false]
+    let locals : List LocalSlot :=
+      [.immediate none, .immediate (some (.ptr p)),
+       .immediate (some (.scalar ⟨.isize, false, BitVec.ofNat 128 12⟩))]
+    evalRvalueV2 tys locals MemoryState.empty (.rawPtr .mut sliceU8)
+      (.aggregateRawPtr sliceU8 .mut
+        (.copy { localId := 1, projection := [] })
+        (.copy { localId := 2, projection := [] })) =
+      .error .unsupported ∧
+    evalRvalueV2 tys locals MemoryState.empty (.rawPtr .shared sliceU8)
+      (.aggregateRawPtr sliceU8 .shared
+        (.copy { localId := 1, projection := [] })
+        (.copy { localId := 2, projection := [] })) =
+      .ok (.slicePtr p 12, locals, MemoryState.empty) :=
+  ⟨rfl, rfl⟩
 end GuardMutation

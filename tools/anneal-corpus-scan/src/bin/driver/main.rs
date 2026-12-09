@@ -345,7 +345,24 @@ fn scan_crate_gates(tcx: TyCtxt<'_>, ctx: &SpanCtx, m: &mut ScanMetadata) {
             "item_unsafe_trait_or_impl"
         };
         match tcx.def_kind(def) {
-            Union => ins("ty_union"),
+            Union => {
+                let adt = tcx.adt_def(def.to_def_id());
+                let r = adt.repr();
+                let t = tcx.type_of(def).instantiate_identity().skip_norm_wip();
+                let mono = ty::TypingEnv::fully_monomorphized();
+                let generics_empty = tcx.generics_of(def.to_def_id()).count() == 0;
+                if !generics_empty
+                    || r.packed()
+                    || r.simd()
+                    || r.scalable()
+                    || adt.has_dtor(tcx)
+                    || t.has_unsafe_fields()
+                    || !t.is_freeze(tcx, mono)
+                    || adt.non_enum_variant().fields.is_empty()
+                {
+                    ins("ty_union");
+                }
+            }
             Static { .. } => ins("item_statics_and_static_mut"),
             GlobalAsm => ins("item_global_asm"),
             ForeignMod | ForeignTy => ins(FFI_BLK),

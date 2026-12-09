@@ -1038,6 +1038,34 @@ fn v2_specs_capture_json_panic_parity_non_zero_and_never_help() {
     let cap_f16 = float_capture("f16").unwrap();
     assert!(cap_f16.bodies[0].signature.is_err());
 
+    // `capture_ty_to_lean` and `ty_contains_raw_ptr` also handle `fn_def` and
+    // `fn_ptr` types, and refuse missing `id`s.
+    let cap_fn = parse_capture_json(
+        &json!({
+            "program": {
+                "scope": "unit",
+                "mir_profile_version": 2,
+                "bodies": [
+                    {
+                        "identity": "rust-path-v1::fn_helper",
+                        "is_unsafe": false,
+                        "arg_count": 1,
+                        "local_tys": [
+                            {"kind": "fn_ptr", "id": 23},
+                            {"kind": "fn_def", "id": 19}
+                        ]
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let fn_sig = cap_fn.bodies[0].signature.as_ref().expect("fn signature should lower");
+    assert_eq!(fn_sig.ret_lean, ".fnPtr 23");
+    assert_eq!(fn_sig.params_lean, vec![".fnDef 19"]);
+    assert!(!cap_fn.bodies[0].has_raw_ptr_local);
+
     // 3. `E_ANNEAL_UNSATISFIABLE_NEVER_EFFECTS` help under
     //    `--format v2-specs --panic abort` suggests `may_abort` and omits
     //    `may_unwind`.

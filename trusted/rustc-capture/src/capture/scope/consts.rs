@@ -14,17 +14,20 @@ use std::ops::ControlFlow;
 use rustc_abi::Size;
 use rustc_ast::Mutability;
 use rustc_hir as hir;
-use rustc_hir::LangItem;
-use rustc_hir::def::{DefKind, Res};
-use rustc_hir::intravisit;
-use rustc_middle::mir;
-use rustc_middle::mir::interpret::{AllocRange, GlobalAlloc};
-use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt, TypingEnv};
+use rustc_hir::{
+    LangItem,
+    def::{DefKind, Res},
+    intravisit,
+};
+use rustc_middle::{
+    mir,
+    mir::interpret::{AllocRange, GlobalAlloc},
+    ty::{self, TyCtxt, TypeVisitableExt, TypingEnv},
+};
 use rustc_span::def_id::LocalDefId;
 
-use crate::{extract, ir, tripwires};
-
 use super::{ExclusionIndex, ExtraAttr, admit_safe_trait, check_non_callable_attrs};
+use crate::{extract, ir, tripwires};
 
 /// Check that a non-generic `Const`/`AssocConst` type contains only pure
 /// immutable value data (scalars, `Ordering`, tuples, arrays, local plain
@@ -86,9 +89,8 @@ pub(in crate::capture) fn const_ty_is_pure_value<'tcx>(
             for variant in adt.variants() {
                 for field in &variant.fields {
                     let field_ty = field.ty(tcx, args);
-                    let normalized = tcx
-                        .try_normalize_erasing_regions(typing_env, field_ty)
-                        .map_err(|_| {
+                    let normalized =
+                        tcx.try_normalize_erasing_regions(typing_env, field_ty).map_err(|_| {
                             format!("{context}: unnormalizable field type {field_ty:?}")
                         })?;
                     if normalized.has_non_region_param()
@@ -102,6 +104,13 @@ pub(in crate::capture) fn const_ty_is_pure_value<'tcx>(
                     const_ty_is_pure_value(tcx, normalized, context)?;
                 }
             }
+            extract::ty(tcx, ty).map(|_| ())
+        }
+        ty::Adt(adt, args) if adt.did().is_local() && adt.is_union() && args.is_empty() => {
+            let Some(local_def) = adt.did().as_local() else {
+                return Err(format!("{context}: non-local union constant type {ty:?}"));
+            };
+            check_non_callable_attrs(tcx, local_def, ExtraAttr::Repr, context)?;
             extract::ty(tcx, ty).map(|_| ())
         }
         ty::Adt(adt, args)

@@ -2407,4 +2407,15 @@ theorem refute_bytes_ref_valid_fmt_formatter :
       .ok () :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Guard `bytes_v2_eval_const_lit_fnptr_null`: `evalConstLitV2` faults
+`.undefined` on a null `MirTy.fnPtr` literal, and accepts a non-zero 64-bit
+scalar literal and a zero-sized `MirTy.fnDef` literal. -/
+theorem refute_bytes_v2_eval_const_lit_fnptr_null :
+    evalConstLitV2 (.fnPtr 7) (.scalar (BitVec.ofNat 128 0)) =
+      .error .undefined ∧
+    evalConstLitV2 (.fnPtr 7) (.scalar (BitVec.ofNat 128 0x1000)) =
+      .ok (.scalar ⟨.isize, false, BitVec.ofNat 128 0x1000⟩) ∧
+    evalConstLitV2 (.fnDef 11) .zeroSized = .ok .unit :=
+  ⟨rfl, rfl, rfl⟩
+
 end GuardMutation

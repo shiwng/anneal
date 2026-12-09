@@ -529,14 +529,27 @@ mutual
   noncomputable def tyDynTraitIdsAdmittedV2 (vtables : List VTableDesc) :
       MirTy → Bool
     | .dynTrait tid | .dynMetadata tid => hasVTableForTraitId tid vtables
-    | .tuple fs | .struct_ _ fs | .adtEnum _ fs =>
+    | .tuple fs | .struct_ _ fs | .union_ _ fs | .adtEnum _ fs =>
       tyListDynTraitIdsAdmittedV2 vtables fs
     | .ref _ p | .rawPtr _ p | .slice p | .array p _ | .vec p | .box p
     | .rangeTo p | .rangeFrom p | .range p | .option p =>
       tyDynTraitIdsAdmittedV2 vtables p
     | .recAdt _ defn => tyDynTraitIdsAdmittedV2 vtables defn
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char | .str
-    | .fmtFormatter | .ordering | .enum _ | .recSelf _ | .unsupported => true
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .unit
+    | .never
+    | .char
+    | .str
+    | .ordering
+    | .enum _
+    | .recSelf _
+    | .unsupported
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _ => true
 
   /-- Elementwise `tyDynTraitIdsAdmittedV2`. -/
   noncomputable def tyListDynTraitIdsAdmittedV2 (vtables : List VTableDesc) :
@@ -611,6 +624,13 @@ noncomputable def rvalueDynTraitIdsAdmittedV2 (vtables : List VTableDesc) :
   | .aggregateStruct structTy fields | .aggregateAdtEnum structTy _ fields =>
     tyDynTraitIdsAdmittedV2 vtables structTy &&
       operandListDynTraitIdsAdmittedV2 vtables fields
+  | .aggregateUnion unionTy _ valOp =>
+    tyDynTraitIdsAdmittedV2 vtables unionTy &&
+      operandDynTraitIdsAdmittedV2 vtables valOp
+  | .aggregateRawPtr pointeeTy _ dataOp metaOp =>
+    tyDynTraitIdsAdmittedV2 vtables pointeeTy &&
+      operandDynTraitIdsAdmittedV2 vtables dataOp &&
+      operandDynTraitIdsAdmittedV2 vtables metaOp
   | .aggregateOrdering _ | .unsupported => true
 
 /-- Check `tyDynTraitIdsAdmittedV2` on `stmt`. -/

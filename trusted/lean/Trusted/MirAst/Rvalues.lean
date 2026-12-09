@@ -296,6 +296,16 @@ Constructor correspondence:
 
   > "/// The second field is the variant index. It's equal to 0 for struct
   > /// and union expressions."
+- `.aggregateUnion unionTy fieldIdx val` corresponds to
+  `Rvalue::Aggregate(AggregateKind::Adt(def, 0, args, None, Some(fieldIdx)), [val])`
+  on a concrete pointer-free union `unionTy = .union_ ..`, initializing the
+  prefix bytes from `val` at `fieldIdx` and leaving any trailing bytes
+  `.uninit` (Profile v2).
+- `.aggregateRawPtr pointeeTy mutability dataPtr metadata` corresponds to
+  `Rvalue::Aggregate(AggregateKind::RawPtr(pointeeTy, mutability), [dataPtr, metadata])`
+  constructing a thin or wide raw pointer from a thin raw data pointer and its
+  pointer metadata (`()` for sized pointees, `usize` for `[T]` and `str`;
+  Profile v2).
 - `.aggregateAdtEnum enumTy variantIdx fields` corresponds to
   `Rvalue::Aggregate(kind, fields)` with
   `kind = AggregateKind::Adt(def, variantIdx, args, None, None)`,
@@ -345,6 +355,9 @@ inductive Rvalue where
   | aggregateOption (variantIdx : Nat) (innerTy : MirTy)
       (payload : Option Operand)
   | aggregateStruct (structTy : MirTy) (fields : List Operand)
+  | aggregateUnion (unionTy : MirTy) (fieldIdx : FieldIdx) (val : Operand)
+  | aggregateRawPtr (pointeeTy : MirTy) (mutability : Mutability)
+      (dataPtr : Operand) (metadata : Operand)
   | aggregateAdtEnum (enumTy : MirTy) (variantIdx : Nat)
       (fields : List Operand)
   | aggregateOrdering (tagBits : Nat)

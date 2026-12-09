@@ -12,21 +12,10 @@ use super::*;
 
 #[test]
 fn body_try_new_checks_box_as_ref_cast_mutability() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
-    let box_u8 = Ty::Box {
-        pointee: Box::new(u8_ty.clone()),
-    };
-    let shared_ref = Ty::Ref {
-        mutability: Mutability::Shared,
-        pointee: Box::new(u8_ty.clone()),
-    };
-    let mut_ref = Ty::Ref {
-        mutability: Mutability::Mut,
-        pointee: Box::new(u8_ty),
-    };
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
+    let box_u8 = Ty::Box { pointee: Box::new(u8_ty.clone()) };
+    let shared_ref = Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(u8_ty.clone()) };
+    let mut_ref = Ty::Ref { mutability: Mutability::Mut, pointee: Box::new(u8_ty) };
     assert!(
         Body::try_new(
             1,
@@ -162,14 +151,9 @@ fn transmute_casts_admit_plain_data_raw_ptrs_and_same_extent_shared_refs_and_ref
 
 #[test]
 fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
-    let raw = |mutability, pointee: &Ty| Ty::RawPtr {
-        mutability,
-        pointee: Box::new(pointee.clone()),
-    };
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
+    let raw =
+        |mutability, pointee: &Ty| Ty::RawPtr { mutability, pointee: Box::new(pointee.clone()) };
     let const_u8 = raw(Mutability::Shared, &u8_ty);
     let mut_u8 = raw(Mutability::Mut, &u8_ty);
     check_cast_types(CastKind::PtrToPtr, &mut_u8, &const_u8, &const_u8).unwrap();
@@ -177,16 +161,9 @@ fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
     check_cast_types(CastKind::PtrToPtr, &const_u8, &const_u8, &const_u8).unwrap();
     let err = check_cast_types(CastKind::PtrToPtr, &const_u8, &mut_u8, &mut_u8).unwrap_err();
     assert!(err.contains("`*const T` to `*mut T`"), "{err}");
-    let u8_slice = Ty::Slice {
-        elem: Box::new(u8_ty.clone()),
-    };
-    let u16_ty = Ty::Int(IntTy {
-        width: IntWidth::I16,
-        signed: false,
-    });
-    let u16_slice = Ty::Slice {
-        elem: Box::new(u16_ty.clone()),
-    };
+    let u8_slice = Ty::Slice { elem: Box::new(u8_ty.clone()) };
+    let u16_ty = Ty::Int(IntTy { width: IntWidth::I16, signed: false });
+    let u16_slice = Ty::Slice { elem: Box::new(u16_ty.clone()) };
     let slice = |mutability| raw(mutability, &u8_slice);
     let slice16 = |mutability| raw(mutability, &u16_slice);
     for (src, dst) in [
@@ -216,12 +193,7 @@ fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
     assert!(err.contains("`*const T` to `*mut T`"), "{err}");
     // Unsized slice element (`[str]`) and `OverflowPair` slice element stay
     // refused.
-    let unsized_slice = raw(
-        Mutability::Shared,
-        &Ty::Slice {
-            elem: Box::new(Ty::Str),
-        },
-    );
+    let unsized_slice = raw(Mutability::Shared, &Ty::Slice { elem: Box::new(Ty::Str) });
     assert!(
         check_cast_types(
             CastKind::PtrToPtr,
@@ -240,16 +212,11 @@ fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
         )
         .is_err()
     );
-    assert!(
-        check_cast_types(CastKind::PtrToPtr, &unsized_slice, &const_u8, &const_u8).is_err()
-    );
+    assert!(check_cast_types(CastKind::PtrToPtr, &unsized_slice, &const_u8, &const_u8).is_err());
     let overflow_slice = raw(
         Mutability::Shared,
         &Ty::Slice {
-            elem: Box::new(Ty::OverflowPair(IntTy {
-                width: IntWidth::I8,
-                signed: false,
-            })),
+            elem: Box::new(Ty::OverflowPair(IntTy { width: IntWidth::I8, signed: false })),
         },
     );
     let err = check_cast_types(
@@ -261,19 +228,14 @@ fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
     .unwrap_err();
     assert!(err.contains("overflow pair"), "{err}");
     // Wide-to-thin metadata drop (`*const/*mut [T]` -> sized thin ptr).
-    check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Shared), &const_u8, &const_u8)
-        .unwrap();
+    check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Shared), &const_u8, &const_u8).unwrap();
     check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Mut), &const_u8, &const_u8).unwrap();
     check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Mut), &mut_u8, &mut_u8).unwrap();
-    let err =
-        check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Shared), &mut_u8, &mut_u8)
-            .unwrap_err();
+    let err = check_cast_types(CastKind::PtrToPtr, &slice(Mutability::Shared), &mut_u8, &mut_u8)
+        .unwrap_err();
     assert!(err.contains("`*const T` to `*mut T`"), "{err}");
     for mutability in [Mutability::Shared, Mutability::Mut] {
-        let reference = Ty::Ref {
-            mutability,
-            pointee: Box::new(u8_ty.clone()),
-        };
+        let reference = Ty::Ref { mutability, pointee: Box::new(u8_ty.clone()) };
         let err =
             check_cast_types(CastKind::PtrToPtr, &reference, &const_u8, &const_u8).unwrap_err();
         assert!(err.contains("PtrToPtr cast from reference"), "{err}");
@@ -308,39 +270,16 @@ fn ptr_to_ptr_casts_admit_raw_sources_and_refuse_reference_and_const_to_mut() {
 
 #[test]
 fn binop_offset_and_unchecked_shift_type_checks() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
-    let u32_ty = Ty::Int(IntTy {
-        width: IntWidth::I32,
-        signed: false,
-    });
-    let i8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: true,
-    });
-    let isize_ty = Ty::Int(IntTy {
-        width: IntWidth::Isize,
-        signed: true,
-    });
-    let usize_ty = Ty::Int(IntTy {
-        width: IntWidth::Isize,
-        signed: false,
-    });
-    let const_u8 = Ty::RawPtr {
-        mutability: Mutability::Shared,
-        pointee: Box::new(u8_ty.clone()),
-    };
-    let mut_u8 = Ty::RawPtr {
-        mutability: Mutability::Mut,
-        pointee: Box::new(u8_ty.clone()),
-    };
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
+    let u32_ty = Ty::Int(IntTy { width: IntWidth::I32, signed: false });
+    let i8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: true });
+    let isize_ty = Ty::Int(IntTy { width: IntWidth::Isize, signed: true });
+    let usize_ty = Ty::Int(IntTy { width: IntWidth::Isize, signed: false });
+    let const_u8 = Ty::RawPtr { mutability: Mutability::Shared, pointee: Box::new(u8_ty.clone()) };
+    let mut_u8 = Ty::RawPtr { mutability: Mutability::Mut, pointee: Box::new(u8_ty.clone()) };
     let const_slice = Ty::RawPtr {
         mutability: Mutability::Shared,
-        pointee: Box::new(Ty::Slice {
-            elem: Box::new(u8_ty.clone()),
-        }),
+        pointee: Box::new(Ty::Slice { elem: Box::new(u8_ty.clone()) }),
     };
 
     // `BinOp::Offset` admits both `isize` and `usize` RHS on sized raw pointers
@@ -372,10 +311,7 @@ fn binop_offset_and_unchecked_shift_type_checks() {
         check_binary_types(
             BinOp::Offset,
             &const_u8,
-            &Ty::NonZero(IntTy {
-                width: IntWidth::Isize,
-                signed: false,
-            }),
+            &Ty::NonZero(IntTy { width: IntWidth::Isize, signed: false }),
             &const_u8,
         )
         .is_err()
@@ -397,10 +333,7 @@ fn binop_offset_and_unchecked_shift_type_checks() {
 
 #[test]
 fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
     let unit_into_u8 = Body::try_new(
         0,
         false,
@@ -409,10 +342,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
             statements: vec![Statement::Assign {
                 local: 0,
                 value: Rvalue::Use {
-                    operand: Operand::Constant {
-                        ty: Ty::Unit,
-                        lit: ConstLit::ZeroSized,
-                    },
+                    operand: Operand::Constant { ty: Ty::Unit, lit: ConstLit::ZeroSized },
                     with_retag: false,
                 },
             }],
@@ -430,10 +360,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
         vec![Block {
             statements: vec![Statement::Assign {
                 local: 0,
-                value: Rvalue::Use {
-                    operand: Operand::Copy { local: 1 },
-                    with_retag: false,
-                },
+                value: Rvalue::Use { operand: Operand::Copy { local: 1 }, with_retag: false },
             }],
             terminator: Terminator::Ret,
         }],
@@ -451,10 +378,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
                 statements: vec![Statement::Assign {
                     local: 0,
                     value: Rvalue::Use {
-                        operand: Operand::Constant {
-                            ty: Ty::Unit,
-                            lit: ConstLit::ZeroSized,
-                        },
+                        operand: Operand::Constant { ty: Ty::Unit, lit: ConstLit::ZeroSized },
                         with_retag: false,
                     },
                 }],
@@ -467,10 +391,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
 
     let ety = EnumTy::try_new(
         1,
-        IntTy {
-            width: IntWidth::Isize,
-            signed: true,
-        },
+        IntTy { width: IntWidth::Isize, signed: true },
         EnumTagRepr::ZeroSized,
         vec![42],
     )
@@ -482,12 +403,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
         vec![Block {
             statements: vec![Statement::Assign {
                 local: 0,
-                value: Rvalue::Discriminant {
-                    place: Place {
-                        local: 1,
-                        projection: vec![],
-                    },
-                },
+                value: Rvalue::Discriminant { place: Place { local: 1, projection: vec![] } },
             }],
             terminator: Terminator::Ret,
         }],
@@ -505,10 +421,7 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
                 statements: vec![Statement::Assign {
                     local: 0,
                     value: Rvalue::Use {
-                        operand: Operand::Constant {
-                            ty: Ty::Enum(ety),
-                            lit: ConstLit::ZeroSized,
-                        },
+                        operand: Operand::Constant { ty: Ty::Enum(ety), lit: ConstLit::ZeroSized },
                         with_retag: false,
                     },
                 }],
@@ -525,20 +438,11 @@ fn body_try_new_rejects_mismatched_use_and_discriminant_destination_types() {
 /// enum as destination, and an in-range variant.
 #[test]
 fn body_try_new_checks_fieldless_enum_aggregates() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
     let ety = EnumTy::try_new(
         1,
-        IntTy {
-            width: IntWidth::I8,
-            signed: false,
-        },
-        EnumTagRepr::Scalar(IntTy {
-            width: IntWidth::I8,
-            signed: false,
-        }),
+        IntTy { width: IntWidth::I8, signed: false },
+        EnumTagRepr::Scalar(IntTy { width: IntWidth::I8, signed: false }),
         vec![3, 7],
     )
     .unwrap();
@@ -566,24 +470,15 @@ fn body_try_new_checks_fieldless_enum_aggregates() {
     assert!(dst.contains("disagrees with destination"), "{dst}");
     let range = body(Ty::Enum(ety.clone()), 2, vec![]).unwrap_err();
     assert!(range.contains("out of range"), "{range}");
-    let field = Operand::Constant {
-        ty: u8_ty,
-        lit: ConstLit::Scalar { bits: 0 },
-    };
+    let field = Operand::Constant { ty: u8_ty, lit: ConstLit::Scalar { bits: 0 } };
     let fields = body(Ty::Enum(ety.clone()), 1, vec![field]).unwrap_err();
     assert!(fields.contains("has fields"), "{fields}");
 }
 
 #[test]
 fn body_try_new_refuses_raw_borrow_mut_through_const_pointer() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
-    let raw = |mutability| Ty::RawPtr {
-        mutability,
-        pointee: Box::new(u8_ty.clone()),
-    };
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
+    let raw = |mutability| Ty::RawPtr { mutability, pointee: Box::new(u8_ty.clone()) };
     let body = |mutability: Mutability, dst: Ty| {
         Body::try_new(
             1,
@@ -594,10 +489,7 @@ fn body_try_new_refuses_raw_borrow_mut_through_const_pointer() {
                     local: 0,
                     value: Rvalue::AddressOf {
                         mutability,
-                        place: Place {
-                            local: 1,
-                            projection: vec![PlaceElem::Deref],
-                        },
+                        place: Place { local: 1, projection: vec![PlaceElem::Deref] },
                     },
                 }],
                 terminator: Terminator::Ret,
@@ -612,17 +504,9 @@ fn body_try_new_refuses_raw_borrow_mut_through_const_pointer() {
 
 #[test]
 fn body_try_new_admits_only_local_field_chain_moves() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
-    let usize_ty = Ty::Int(IntTy {
-        width: IntWidth::Isize,
-        signed: false,
-    });
-    let range_from = Ty::RangeFrom {
-        elem: Box::new(usize_ty.clone()),
-    };
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
+    let usize_ty = Ty::Int(IntTy { width: IntWidth::Isize, signed: false });
+    let range_from = Ty::RangeFrom { elem: Box::new(usize_ty.clone()) };
     let body = |locals: Vec<Ty>, operand: Operand| {
         Body::try_new(
             1,
@@ -631,10 +515,7 @@ fn body_try_new_admits_only_local_field_chain_moves() {
             vec![Block {
                 statements: vec![Statement::Assign {
                     local: 0,
-                    value: Rvalue::Use {
-                        operand,
-                        with_retag: false,
-                    },
+                    value: Rvalue::Use { operand, with_retag: false },
                 }],
                 terminator: Terminator::Ret,
             }],
@@ -643,44 +524,26 @@ fn body_try_new_admits_only_local_field_chain_moves() {
     };
     // `move (_1.0)` out of a `(RangeFrom<usize>, usize)` tuple local is
     // admitted: Profile v2 deinitializes just that field.
-    let tuple_locals = vec![
-        range_from.clone(),
-        Ty::Tuple {
-            fields: vec![range_from.clone(), usize_ty.clone()],
-        },
-    ];
-    let field = Place {
-        local: 1,
-        projection: vec![PlaceElem::Field {
-            index: 0,
-            ty: range_from.clone(),
-        }],
-    };
+    let tuple_locals =
+        vec![range_from.clone(), Ty::Tuple { fields: vec![range_from.clone(), usize_ty.clone()] }];
+    let field =
+        Place { local: 1, projection: vec![PlaceElem::Field { index: 0, ty: range_from.clone() }] };
     body(tuple_locals.clone(), Operand::MovePlace { place: field.clone() }).unwrap();
     // `move ((_1 as Some).0)` out of an immediate `Option<Box<u8>>` local
     // is admitted, while the same move on an `Option` local whose address
     // is taken in the body is refused.
-    let box_u8 = Ty::Box {
-        pointee: Box::new(u8_ty.clone()),
-    };
-    let opt_box_u8 = Ty::Option {
-        elem: Box::new(box_u8.clone()),
-    };
+    let box_u8 = Ty::Box { pointee: Box::new(u8_ty.clone()) };
+    let opt_box_u8 = Ty::Option { elem: Box::new(box_u8.clone()) };
     let opt_downcast = Place {
         local: 1,
         projection: vec![
             PlaceElem::Downcast { variant_idx: 1 },
-            PlaceElem::Field {
-                index: 0,
-                ty: box_u8.clone(),
-            },
+            PlaceElem::Field { index: 0, ty: box_u8.clone() },
         ],
     };
     body(
         vec![box_u8.clone(), opt_box_u8.clone()],
-        Operand::MovePlace {
-            place: opt_downcast.clone(),
-        },
+        Operand::MovePlace { place: opt_downcast.clone() },
     )
     .unwrap();
     let promoted_opt_err = Body::try_new(
@@ -689,10 +552,7 @@ fn body_try_new_admits_only_local_field_chain_moves() {
         vec![
             box_u8,
             opt_box_u8.clone(),
-            Ty::Ref {
-                mutability: Mutability::Shared,
-                pointee: Box::new(opt_box_u8),
-            },
+            Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(opt_box_u8) },
         ],
         vec![Block {
             statements: vec![
@@ -700,10 +560,7 @@ fn body_try_new_admits_only_local_field_chain_moves() {
                     local: 2,
                     value: Rvalue::Ref {
                         mutability: Mutability::Shared,
-                        place: Place {
-                            local: 1,
-                            projection: vec![],
-                        },
+                        place: Place { local: 1, projection: vec![] },
                     },
                 },
                 Statement::Assign {
@@ -719,10 +576,7 @@ fn body_try_new_admits_only_local_field_chain_moves() {
         "rust-path-v1::promoted_opt_move".into(),
     )
     .unwrap_err();
-    assert!(
-        promoted_opt_err.contains("projected move operands"),
-        "{promoted_opt_err}"
-    );
+    assert!(promoted_opt_err.contains("projected move operands"), "{promoted_opt_err}");
     // `move ((_1.1).0)` out of a struct local nested in a struct local is
     // admitted: it runs in the local's stack allocation.
     let inner_struct =
@@ -738,11 +592,7 @@ fn body_try_new_admits_only_local_field_chain_moves() {
             PlaceElem::Field { index: 0, ty: usize_ty.clone() },
         ],
     };
-    body(
-        vec![usize_ty.clone(), outer_struct],
-        Operand::MovePlace { place: struct_field },
-    )
-    .unwrap();
+    body(vec![usize_ty.clone(), outer_struct], Operand::MovePlace { place: struct_field }).unwrap();
     // Refused: `move (*_1)` through a `*const u8`, a nested non-downcast
     // field move `move ((_1.0).0)` out of a tuple, and a nested move
     // `move ((_1.0)[0])` out of a tuple through a constant index, which
@@ -752,62 +602,32 @@ fn body_try_new_admits_only_local_field_chain_moves() {
     // runs in its stack allocation.
     let ptr_locals = vec![
         u8_ty.clone(),
-        Ty::RawPtr {
-            mutability: Mutability::Shared,
-            pointee: Box::new(u8_ty.clone()),
-        },
+        Ty::RawPtr { mutability: Mutability::Shared, pointee: Box::new(u8_ty.clone()) },
     ];
-    let deref = Place {
-        local: 1,
-        projection: vec![PlaceElem::Deref],
-    };
-    let inner = Ty::Tuple {
-        fields: vec![usize_ty.clone(), usize_ty.clone()],
-    };
-    let nested_locals = vec![
-        usize_ty.clone(),
-        Ty::Tuple {
-            fields: vec![inner.clone(), usize_ty.clone()],
-        },
-    ];
+    let deref = Place { local: 1, projection: vec![PlaceElem::Deref] };
+    let inner = Ty::Tuple { fields: vec![usize_ty.clone(), usize_ty.clone()] };
+    let nested_locals =
+        vec![usize_ty.clone(), Ty::Tuple { fields: vec![inner.clone(), usize_ty.clone()] }];
     let nested = Place {
         local: 1,
         projection: vec![
-            PlaceElem::Field {
-                index: 0,
-                ty: inner,
-            },
-            PlaceElem::Field {
-                index: 0,
-                ty: usize_ty.clone(),
-            },
+            PlaceElem::Field { index: 0, ty: inner },
+            PlaceElem::Field { index: 0, ty: usize_ty.clone() },
         ],
     };
     let range_locals = vec![usize_ty.clone(), range_from.clone()];
-    let range_field = Place {
-        local: 1,
-        projection: vec![PlaceElem::Field {
-            index: 0,
-            ty: usize_ty.clone(),
-        }],
-    };
-    let err =
-        body(ptr_locals.clone(), Operand::MovePlace { place: deref.clone() }).unwrap_err();
+    let range_field =
+        Place { local: 1, projection: vec![PlaceElem::Field { index: 0, ty: usize_ty.clone() }] };
+    let err = body(ptr_locals.clone(), Operand::MovePlace { place: deref.clone() }).unwrap_err();
     assert!(err.contains("projected move operands"), "{err}");
     let err =
         body(nested_locals.clone(), Operand::MovePlace { place: nested.clone() }).unwrap_err();
     assert!(err.contains("projected move operands"), "{err}");
     // `move ((_1.1 as Some).0)` out of a `(usize, Option<usize>)` tuple,
     // the shape of a `match` on a tuple temporary, is admitted too.
-    let opt_usize = Ty::Option {
-        elem: Box::new(usize_ty.clone()),
-    };
-    let opt_locals = vec![
-        usize_ty.clone(),
-        Ty::Tuple {
-            fields: vec![usize_ty.clone(), opt_usize.clone()],
-        },
-    ];
+    let opt_usize = Ty::Option { elem: Box::new(usize_ty.clone()) };
+    let opt_locals =
+        vec![usize_ty.clone(), Ty::Tuple { fields: vec![usize_ty.clone(), opt_usize.clone()] }];
     let payload = Place {
         local: 1,
         projection: vec![
@@ -817,25 +637,14 @@ fn body_try_new_admits_only_local_field_chain_moves() {
         ],
     };
     body(opt_locals, Operand::MovePlace { place: payload }).unwrap();
-    let arr = Ty::Array {
-        elem: Box::new(usize_ty.clone()),
-        len: 2,
-    };
-    let arr_locals = vec![
-        usize_ty.clone(),
-        Ty::Tuple {
-            fields: vec![arr.clone(), usize_ty.clone()],
-        },
-    ];
+    let arr = Ty::Array { elem: Box::new(usize_ty.clone()), len: 2 };
+    let arr_locals =
+        vec![usize_ty.clone(), Ty::Tuple { fields: vec![arr.clone(), usize_ty.clone()] }];
     let arr_elem = Place {
         local: 1,
         projection: vec![
             PlaceElem::Field { index: 0, ty: arr },
-            PlaceElem::ConstantIndex {
-                offset: 0,
-                min_length: 2,
-                from_end: false,
-            },
+            PlaceElem::ConstantIndex { offset: 0, min_length: 2, from_end: false },
         ],
     };
     let err = body(arr_locals, Operand::MovePlace { place: arr_elem }).unwrap_err();
@@ -858,21 +667,12 @@ pub(super) fn check_retag_guard_refuses_erasing_an_effective_retag() {
     assert!(admit_retag(true, true).is_ok());
     assert!(admit_retag(true, false).is_ok());
     for ref_ty in [
-        Ty::Ref {
-            mutability: Mutability::Shared,
-            pointee: Box::new(Ty::Bool),
-        },
-        Ty::Ref {
-            mutability: Mutability::Shared,
-            pointee: Box::new(Ty::Str),
-        },
+        Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(Ty::Bool) },
+        Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(Ty::Str) },
         Ty::Tuple {
             fields: vec![
                 Ty::Bool,
-                Ty::Ref {
-                    mutability: Mutability::Shared,
-                    pointee: Box::new(Ty::Str),
-                },
+                Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(Ty::Str) },
             ],
         },
     ] {
@@ -887,18 +687,9 @@ pub(super) fn check_retag_guard_refuses_erasing_an_effective_retag() {
         Ty::Ordering,
         Ty::Unit,
         Ty::Never,
-        Ty::Int(IntTy {
-            width: IntWidth::Isize,
-            signed: true,
-        }),
-        Ty::Int(IntTy {
-            width: IntWidth::I128,
-            signed: false,
-        }),
-        Ty::OverflowPair(IntTy {
-            width: IntWidth::I64,
-            signed: false,
-        }),
+        Ty::Int(IntTy { width: IntWidth::Isize, signed: true }),
+        Ty::Int(IntTy { width: IntWidth::I128, signed: false }),
+        Ty::OverflowPair(IntTy { width: IntWidth::I64, signed: false }),
     ] {
         assert!(ty.is_retag_noop(), "{ty:?}");
         assert!(check_use_retag(&ty, true).is_ok(), "{ty:?}");
@@ -907,22 +698,10 @@ pub(super) fn check_retag_guard_refuses_erasing_an_effective_retag() {
 
 #[test]
 fn body_try_new_enforces_operator_cast_discriminant_and_switch_typing() {
-    let u8_ity = IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    };
-    let i8_ity = IntTy {
-        width: IntWidth::I8,
-        signed: true,
-    };
-    let u32_ity = IntTy {
-        width: IntWidth::I32,
-        signed: false,
-    };
-    let i128_ity = IntTy {
-        width: IntWidth::I128,
-        signed: true,
-    };
+    let u8_ity = IntTy { width: IntWidth::I8, signed: false };
+    let i8_ity = IntTy { width: IntWidth::I8, signed: true };
+    let u32_ity = IntTy { width: IntWidth::I32, signed: false };
+    let i128_ity = IntTy { width: IntWidth::I128, signed: true };
     let u8_ty = Ty::Int(u8_ity);
     let i8_ty = Ty::Int(i8_ity);
     let u32_ty = Ty::Int(u32_ity);
@@ -1019,30 +798,21 @@ fn body_try_new_enforces_operator_cast_discriminant_and_switch_typing() {
     assert!(
         one_stmt_body(
             vec![i128_ty.clone(), i128_ty.clone()],
-            Rvalue::Unary {
-                op: UnOp::Neg,
-                operand: Operand::Copy { local: 1 },
-            },
+            Rvalue::Unary { op: UnOp::Neg, operand: Operand::Copy { local: 1 } },
         )
         .is_ok()
     );
     assert!(
         one_stmt_body(
             vec![u32_ty.clone(), u32_ty.clone()],
-            Rvalue::Unary {
-                op: UnOp::Neg,
-                operand: Operand::Copy { local: 1 },
-            },
+            Rvalue::Unary { op: UnOp::Neg, operand: Operand::Copy { local: 1 } },
         )
         .is_err()
     );
     assert!(
         one_stmt_body(
             vec![Ty::Char, Ty::Char],
-            Rvalue::Unary {
-                op: UnOp::Not,
-                operand: Operand::Copy { local: 1 },
-            },
+            Rvalue::Unary { op: UnOp::Not, operand: Operand::Copy { local: 1 } },
         )
         .is_err()
     );
@@ -1100,24 +870,14 @@ fn body_try_new_enforces_operator_cast_discriminant_and_switch_typing() {
     assert!(
         one_stmt_body(
             vec![i8_ty.clone(), Ty::Ordering],
-            Rvalue::Discriminant {
-                place: Place {
-                    local: 1,
-                    projection: vec![],
-                },
-            },
+            Rvalue::Discriminant { place: Place { local: 1, projection: vec![] } },
         )
         .is_ok()
     );
     assert!(
         one_stmt_body(
             vec![u8_ty.clone(), Ty::Ordering],
-            Rvalue::Discriminant {
-                place: Place {
-                    local: 1,
-                    projection: vec![],
-                },
-            },
+            Rvalue::Discriminant { place: Place { local: 1, projection: vec![] } },
         )
         .is_err()
     );
@@ -1151,13 +911,8 @@ fn body_try_new_enforces_operator_cast_discriminant_and_switch_typing() {
 
     // Decimal string serialization for 128-bit values round-trips via
     // standard `serde_json::Value` without `arbitrary_precision`.
-    let i128_enum = EnumTy::try_new(
-        9,
-        i128_ity,
-        EnumTagRepr::Scalar(i128_ity),
-        vec![u128::MAX, 0, 1],
-    )
-    .unwrap();
+    let i128_enum =
+        EnumTy::try_new(9, i128_ity, EnumTagRepr::Scalar(i128_ity), vec![u128::MAX, 0, 1]).unwrap();
     let json_val = serde_json::to_value(&i128_enum).unwrap();
     assert_eq!(
         json_val["discriminants"],
@@ -1173,10 +928,7 @@ pub(super) fn check_place_mention_guard_checks_local_bounds_and_sizedness() {
             .contains("PlaceMention on unsized locals is unsupported")
     );
 
-    let u64_ty = Ty::Int(IntTy {
-        width: IntWidth::I64,
-        signed: false,
-    });
+    let u64_ty = Ty::Int(IntTy { width: IntWidth::I64, signed: false });
     assert!(check_place_mention(&u64_ty).is_ok());
     assert!(check_place_mention(&Ty::Unit).is_ok());
 
@@ -1213,10 +965,7 @@ pub(super) fn check_place_mention_guard_checks_local_bounds_and_sizedness() {
 
 #[test]
 fn projected_place_mention_is_checked_as_a_read() {
-    let u64_ty = Ty::Int(IntTy {
-        width: IntWidth::I64,
-        signed: false,
-    });
+    let u64_ty = Ty::Int(IntTy { width: IntWidth::I64, signed: false });
     let mention = |local_ty: Ty, projection: Vec<PlaceElem>| {
         Body::try_new(
             1,
@@ -1231,10 +980,8 @@ fn projected_place_mention_is_checked_as_a_read() {
             "rust-path-v1::place_mention_place".into(),
         )
     };
-    let shared_ref = |pointee: Ty| Ty::Ref {
-        mutability: Mutability::Shared,
-        pointee: Box::new(pointee),
-    };
+    let shared_ref =
+        |pointee: Ty| Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(pointee) };
 
     let valid = mention(shared_ref(u64_ty.clone()), vec![PlaceElem::Deref]).unwrap();
     assert!(valid.uses_profile_v2());
@@ -1244,11 +991,9 @@ fn projected_place_mention_is_checked_as_a_read() {
     let unprojected = mention(u64_ty.clone(), vec![]).unwrap_err();
     assert!(unprojected.contains("requires a projected place"), "{unprojected}");
 
-    let unsized_deref = mention(
-        shared_ref(Ty::Slice { elem: Box::new(u64_ty.clone()) }),
-        vec![PlaceElem::Deref],
-    )
-    .unwrap_err();
+    let unsized_deref =
+        mention(shared_ref(Ty::Slice { elem: Box::new(u64_ty.clone()) }), vec![PlaceElem::Deref])
+            .unwrap_err();
     assert!(unsized_deref.contains("unsized deref"), "{unsized_deref}");
 
     let non_pointer = mention(u64_ty, vec![PlaceElem::Deref]).unwrap_err();
@@ -1257,18 +1002,12 @@ fn projected_place_mention_is_checked_as_a_read() {
 
 #[test]
 fn body_collect_enum_ids_visits_locals_and_constant_operands() {
-    let isize_discr = IntTy {
-        width: IntWidth::Isize,
-        signed: true,
-    };
+    let isize_discr = IntTy { width: IntWidth::Isize, signed: true };
     let enum_a = EnumTy::try_new(101, isize_discr, EnumTagRepr::ZeroSized, vec![0]).unwrap();
     let enum_b = EnumTy::try_new(
         202,
         isize_discr,
-        EnumTagRepr::Scalar(IntTy {
-            width: IntWidth::I8,
-            signed: false,
-        }),
+        EnumTagRepr::Scalar(IntTy { width: IntWidth::I8, signed: false }),
         vec![0, 1],
     )
     .unwrap();
@@ -1311,10 +1050,7 @@ fn body_collect_enum_ids_visits_locals_and_constant_operands() {
     // `size_of::<E>()` lowers to a `CoreCall` with no local or constant
     // of type `E`, so the `MemSizeOf` type operand must register `E`'s id.
     let enum_c = EnumTy::try_new(303, isize_discr, EnumTagRepr::ZeroSized, vec![0]).unwrap();
-    let usize_ty = Ty::Int(IntTy {
-        width: IntWidth::Isize,
-        signed: false,
-    });
+    let usize_ty = Ty::Int(IntTy { width: IntWidth::Isize, signed: false });
     let size_of_body = Body::try_new(
         0,
         false,
@@ -1323,22 +1059,14 @@ fn body_collect_enum_ids_visits_locals_and_constant_operands() {
             Block {
                 statements: vec![],
                 terminator: Terminator::CoreCall {
-                    op: CoreCallOp::MemSizeOf {
-                        ty: Ty::Enum(enum_c),
-                    },
+                    op: CoreCallOp::MemSizeOf { ty: Ty::Enum(enum_c) },
                     args: vec![],
-                    dst: Place {
-                        local: 0,
-                        projection: vec![],
-                    },
+                    dst: Place { local: 0, projection: vec![] },
                     target: Some(1),
                     unwind: UnwindAction::Continue,
                 },
             },
-            Block {
-                statements: vec![],
-                terminator: Terminator::Ret,
-            },
+            Block { statements: vec![], terminator: Terminator::Ret },
         ],
         "rust-path-v1::size_of_enum_ids_body".into(),
     )
@@ -1351,40 +1079,24 @@ fn body_collect_enum_ids_visits_locals_and_constant_operands() {
         0,
         false,
         vec![Ty::Never],
-        vec![Block {
-            statements: vec![],
-            terminator: Terminator::Unsupported,
-        }],
+        vec![Block { statements: vec![], terminator: Terminator::Unsupported }],
         "rust-path-v1::diverging_call".into(),
     )
     .unwrap();
     let term_json = serde_json::to_value(&unsupported_term).unwrap();
-    assert_eq!(
-        term_json["blocks"][0]["terminator"],
-        serde_json::json!({ "kind": "unsupported" })
-    );
+    assert_eq!(term_json["blocks"][0]["terminator"], serde_json::json!({ "kind": "unsupported" }));
 }
 
 #[test]
 fn constant_index_honors_from_end_matching_lean_semantics() {
-    let u8_ty = Ty::Int(IntTy {
-        width: IntWidth::I8,
-        signed: false,
-    });
+    let u8_ty = Ty::Int(IntTy { width: IntWidth::I8, signed: false });
     for len in 0..=4usize {
-        let arr_ty = Ty::Array {
-            elem: Box::new(u8_ty.clone()),
-            len,
-        };
+        let arr_ty = Ty::Array { elem: Box::new(u8_ty.clone()), len };
         for min_length in 0..=5usize {
             for offset in 0..=5usize {
                 for from_end in [false, true] {
                     let expected_ok = len >= min_length
-                        && if from_end {
-                            offset >= 1 && offset <= len
-                        } else {
-                            offset < len
-                        };
+                        && if from_end { offset >= 1 && offset <= len } else { offset < len };
                     let res = Body::try_new(
                         1,
                         false,
@@ -1428,14 +1140,10 @@ fn is_sized_and_place_projection_guards_cover_unsized_downcast_and_range() {
     let u64_ty = Ty::Int(IntTy { width: IntWidth::I64, signed: false });
     let usize_ty = Ty::Int(IntTy { width: IntWidth::Isize, signed: false });
     let slice_u8 = Ty::Slice { elem: Box::new(u8_ty.clone()) };
-    let ref_slice_u8 = Ty::Ref {
-        mutability: Mutability::Shared,
-        pointee: Box::new(slice_u8.clone()),
-    };
-    let ptr_slice_u8 = Ty::RawPtr {
-        mutability: Mutability::Shared,
-        pointee: Box::new(slice_u8.clone()),
-    };
+    let ref_slice_u8 =
+        Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(slice_u8.clone()) };
+    let ptr_slice_u8 =
+        Ty::RawPtr { mutability: Mutability::Shared, pointee: Box::new(slice_u8.clone()) };
     let opt_u64 = Ty::Option { elem: Box::new(u64_ty.clone()) };
     let range_usize = Ty::Range { elem: Box::new(usize_ty.clone()) };
     let range_u32 = Ty::Range { elem: Box::new(u32_ty.clone()) };
@@ -1478,23 +1186,22 @@ fn is_sized_and_place_projection_guards_cover_unsized_downcast_and_range() {
         2,
         false,
         vec![ptr_slice_u8.clone(), ptr_slice_u8.clone(), usize_ty.clone()],
-        vec![Block {
-            statements: vec![],
-            terminator: Terminator::CoreCall {
-                op: CoreCallOp::PtrAdd {
-                    mutability: Mutability::Shared,
-                    pointee: slice_u8.clone(),
+        vec![
+            Block {
+                statements: vec![],
+                terminator: Terminator::CoreCall {
+                    op: CoreCallOp::PtrAdd {
+                        mutability: Mutability::Shared,
+                        pointee: slice_u8.clone(),
+                    },
+                    args: vec![Operand::Copy { local: 1 }, Operand::Copy { local: 2 }],
+                    dst: Place { local: 0, projection: vec![] },
+                    target: Some(1),
+                    unwind: UnwindAction::Continue,
                 },
-                args: vec![Operand::Copy { local: 1 }, Operand::Copy { local: 2 }],
-                dst: Place { local: 0, projection: vec![] },
-                target: Some(1),
-                unwind: UnwindAction::Continue,
             },
-        },
-        Block {
-            statements: vec![],
-            terminator: Terminator::Ret,
-        }],
+            Block { statements: vec![], terminator: Terminator::Ret },
+        ],
         "rust-path-v1::unsized_ptr_add".into(),
     )
     .unwrap_err();
@@ -1625,10 +1332,7 @@ fn is_sized_and_place_projection_guards_cover_unsized_downcast_and_range() {
                     operand: Operand::CopyPlace {
                         place: Place {
                             local: 1,
-                            projection: vec![PlaceElem::Field {
-                                index: 2,
-                                ty: usize_ty.clone(),
-                            }],
+                            projection: vec![PlaceElem::Field { index: 2, ty: usize_ty.clone() }],
                         },
                     },
                     with_retag: false,
@@ -1653,10 +1357,7 @@ fn is_sized_and_place_projection_guards_cover_unsized_downcast_and_range() {
                     operand: Operand::CopyPlace {
                         place: Place {
                             local: 1,
-                            projection: vec![PlaceElem::Field {
-                                index: 0,
-                                ty: u32_ty.clone(),
-                            }],
+                            projection: vec![PlaceElem::Field { index: 0, ty: u32_ty.clone() }],
                         },
                     },
                     with_retag: false,
@@ -1667,10 +1368,7 @@ fn is_sized_and_place_projection_guards_cover_unsized_downcast_and_range() {
         "rust-path-v1::bad_range_elem".into(),
     )
     .unwrap_err();
-    assert!(
-        bad_range_elem.contains("outside the Profile v2 type fragment"),
-        "{bad_range_elem}"
-    );
+    assert!(bad_range_elem.contains("outside the Profile v2 type fragment"), "{bad_range_elem}");
 }
 
 #[test]
@@ -1698,9 +1396,7 @@ fn struct_aggregates_fields_and_index_projections_are_typed() {
             .contains("AggregateStruct field type")
     );
     assert!(
-        aggregate(pair.clone(), vec![Operand::Copy { local: 1 }])
-            .unwrap_err()
-            .contains("arity")
+        aggregate(pair.clone(), vec![Operand::Copy { local: 1 }]).unwrap_err().contains("arity")
     );
     assert!(
         aggregate(u8_ty(), vec![Operand::Copy { local: 1 }])
@@ -1783,7 +1479,8 @@ fn struct_aggregates_fields_and_index_projections_are_typed() {
     };
     let field_a = vec![PlaceElem::Field { index: 0, ty: u8_ty() }];
     let ok = indexed(array_ref.clone(), usize_ty(), 2, field_a.clone(), u8_ty()).unwrap();
-    let program = Program::try_new(Scope::Crate { excluded_traits: BTreeSet::new() }, vec![ok]).unwrap();
+    let program =
+        Program::try_new(Scope::Crate { excluded_traits: BTreeSet::new() }, vec![ok]).unwrap();
     let rendered = crate::lean::render(&program);
     assert!(rendered.contains("Trusted.MirAst.ProjectionElem.index 2"), "{rendered}");
     assert!(
@@ -1887,8 +1584,143 @@ fn aggregate_tuple_unit_empty_and_arity_refusal() {
         "rust-path-v1::unit_agg_bad_arity".into(),
     )
     .unwrap_err();
-    assert!(
-        bad_arity.contains("AggregateTuple arity disagrees"),
-        "{bad_arity}"
+    assert!(bad_arity.contains("AggregateTuple arity disagrees"), "{bad_arity}");
+}
+
+#[test]
+fn union_and_raw_ptr_aggregates_are_validated() {
+    let u32_t = u32_ty();
+    let u64_t = Ty::Int(IntTy { width: IntWidth::I64, signed: false });
+    let usize_t = Ty::Int(IntTy { width: IntWidth::Isize, signed: false });
+
+    let union_t = Ty::Union(
+        UnionTy::try_new(91, 8, 3, vec![u32_t.clone(), u64_t.clone()])
+            .expect("valid union { u32, u64 }"),
     );
+    assert!(UnionTy::try_new(91, 8, 3, vec![]).unwrap_err().contains("zero-field"));
+    assert!(UnionTy::try_new(91, 4, 2, vec![u32_t.clone(), u64_t.clone()]).is_err());
+    assert!(UnionTy::try_new(91, 12, 3, vec![u32_t.clone()]).is_err());
+    assert!(UnionTy::try_new(91, 8, 30, vec![u32_t.clone()]).is_err());
+    let ref_t = Ty::Ref { mutability: Mutability::Shared, pointee: Box::new(u32_t.clone()) };
+    assert!(UnionTy::try_new(91, 8, 3, vec![ref_t]).is_err());
+
+    let ok_union = single_block_body(
+        1,
+        vec![union_t.clone(), u32_t.clone()],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateUnion {
+                union_ty: union_t.clone(),
+                field_idx: 0,
+                val: Operand::Copy { local: 1 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::make_union",
+    )
+    .expect("valid AggregateUnion");
+    assert!(ok_union.uses_profile_v2());
+    let mut ids = BTreeSet::new();
+    ok_union.collect_struct_ids(&mut ids);
+    assert_eq!(ids, BTreeSet::from([91]));
+
+    let bad_union_field = single_block_body(
+        1,
+        vec![union_t.clone(), u32_t.clone()],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateUnion {
+                union_ty: union_t.clone(),
+                field_idx: 1,
+                val: Operand::Copy { local: 1 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::bad_union_field",
+    )
+    .unwrap_err();
+    assert!(bad_union_field.contains("AggregateUnion field type"), "{bad_union_field}");
+
+    let raw_unit_const = Ty::RawPtr { mutability: Mutability::Shared, pointee: Box::new(Ty::Unit) };
+    let raw_unit_mut = Ty::RawPtr { mutability: Mutability::Mut, pointee: Box::new(Ty::Unit) };
+    let raw_slice_u8_const = Ty::RawPtr {
+        mutability: Mutability::Shared,
+        pointee: Box::new(Ty::Slice { elem: Box::new(u8_ty()) }),
+    };
+    let raw_str_mut = Ty::RawPtr { mutability: Mutability::Mut, pointee: Box::new(Ty::Str) };
+    let raw_u32_const =
+        Ty::RawPtr { mutability: Mutability::Shared, pointee: Box::new(u32_t.clone()) };
+
+    // Valid slice raw-ptr aggregate (*const () + usize -> *const [u8]).
+    single_block_body(
+        2,
+        vec![raw_slice_u8_const, raw_unit_const.clone(), usize_t.clone()],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateRawPtr {
+                pointee_ty: Ty::Slice { elem: Box::new(u8_ty()) },
+                mutability: Mutability::Shared,
+                data_ptr: Operand::Copy { local: 1 },
+                meta: Operand::Copy { local: 2 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::make_raw_slice",
+    )
+    .expect("valid slice AggregateRawPtr");
+
+    // Valid str raw-ptr aggregate (*mut () + usize -> *mut str).
+    single_block_body(
+        2,
+        vec![raw_str_mut.clone(), raw_unit_mut.clone(), usize_t.clone()],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateRawPtr {
+                pointee_ty: Ty::Str,
+                mutability: Mutability::Mut,
+                data_ptr: Operand::Copy { local: 1 },
+                meta: Operand::Copy { local: 2 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::make_raw_str",
+    )
+    .expect("valid str AggregateRawPtr");
+
+    // Valid thin raw-ptr aggregate (*mut () + () -> *const u32).
+    single_block_body(
+        2,
+        vec![raw_u32_const, raw_unit_mut, Ty::Unit],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateRawPtr {
+                pointee_ty: u32_t,
+                mutability: Mutability::Shared,
+                data_ptr: Operand::Copy { local: 1 },
+                meta: Operand::Copy { local: 2 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::make_raw_thin",
+    )
+    .expect("valid thin AggregateRawPtr");
+
+    // Refuses fabricating *mut from *const.
+    let bad_upgrade = single_block_body(
+        2,
+        vec![raw_str_mut, raw_unit_const, usize_t],
+        vec![Statement::Assign {
+            local: 0,
+            value: Rvalue::AggregateRawPtr {
+                pointee_ty: Ty::Str,
+                mutability: Mutability::Mut,
+                data_ptr: Operand::Copy { local: 1 },
+                meta: Operand::Copy { local: 2 },
+            },
+        }],
+        Terminator::Ret,
+        "rust-path-v1::bad_raw_upgrade",
+    )
+    .unwrap_err();
+    assert!(bad_upgrade.contains("fabricate *mut from *const"), "{bad_upgrade}");
 }

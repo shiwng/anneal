@@ -14,19 +14,16 @@ mod stubs;
 
 use rustc_abi::ExternAbi;
 use rustc_hir as hir;
-use rustc_hir::LangItem;
-use rustc_hir::attrs::{AttributeKind, InlineAttr};
-use rustc_hir::def::{CtorKind, CtorOf, DefKind};
+use rustc_hir::{
+    LangItem,
+    attrs::{AttributeKind, InlineAttr},
+    def::{CtorKind, CtorOf, DefKind},
+};
 use rustc_middle::ty::{self, TyCtxt};
-use rustc_span::def_id::LocalDefId;
-use rustc_span::sym;
+use rustc_span::{def_id::LocalDefId, sym};
 
+pub(super) use self::{collisions::*, consts::*, exclusion::*, stubs::*};
 use crate::{extract, tripwires};
-
-pub(super) use self::collisions::*;
-pub(super) use self::consts::*;
-pub(super) use self::exclusion::*;
-pub(super) use self::stubs::*;
 
 pub(super) fn callable(kind: DefKind) -> bool {
     matches!(kind, DefKind::Fn | DefKind::AssocFn)
@@ -254,7 +251,11 @@ pub(super) fn admit_safe_trait(tcx: TyCtxt<'_>, def: LocalDefId) -> extract::Res
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_type_ir/src/predicate.rs#L272-L284
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_builtin_macros/src/deriving/clone.rs#L71-L92
 /// https://github.com/rust-lang/rust/blob/f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1/compiler/rustc_middle/src/ty/mod.rs#L2047-L2060
-pub(super) fn admit_safe_impl(tcx: TyCtxt<'_>, def: LocalDefId, of_trait: bool) -> extract::Result<()> {
+pub(super) fn admit_safe_impl(
+    tcx: TyCtxt<'_>,
+    def: LocalDefId,
+    of_trait: bool,
+) -> extract::Result<()> {
     let impl_ = tcx.hir_expect_item(def).expect_impl();
     if impl_.constness != hir::Constness::NotConst {
         return Err(format!(
@@ -432,6 +433,15 @@ pub(super) fn whole_crate_item(
                 def,
                 ExtraAttr::Repr,
                 "whole-crate obligation is unsupported: Struct",
+            )?;
+            extract::ty(tcx, tcx.type_of(def).instantiate_identity().skip_norm_wip()).map(|_| ())
+        }
+        DefKind::Union => {
+            check_non_callable_attrs(
+                tcx,
+                def,
+                ExtraAttr::Repr,
+                "whole-crate obligation is unsupported: Union",
             )?;
             extract::ty(tcx, tcx.type_of(def).instantiate_identity().skip_norm_wip()).map(|_| ())
         }

@@ -1208,7 +1208,6 @@ fixture_module = "StepRvaluesRefutations"
 theorem_name = "refute_step_v2_unsize_raw_dyn_to_dyn_vtable"
 sanity_module = "StepRvaluesSanity"
 needs_wf_helper = false
-
 [[guards]]
 guard_id = "step_v2_ptr_to_int_exposes_live_only"
 target_file = "trusted/lean/Trusted/MirSemantics/Step/RvaluesV2.lean"
@@ -1274,5 +1273,64 @@ replacement = '''
               .ptrTag Option.none, ls1, ts1, st1)'''
 fixture_module = "StepRvaluesRefutations"
 theorem_name = "refute_tb_ptr_expose_restores_tag"
+sanity_module = "StepRvaluesSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_bits_transmute_fnptr_width"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/RvaluesV2.lean"
+target_module = "Trusted/MirSemantics/Step/RvaluesV2"
+description = "isTransmuteDataTyV2 admits MirTy.fnPtr so equal-size integer <-> fnPtr transmutes pass size-checked isBitsTransmutePairV2 while rejecting mismatched widths and zero bits"
+anchor = "    | .never | .fnDef _ | .fnPtr _ => true"
+replacement = "    | .never | .fnDef _ => true"
+fixture_module = "StepRvaluesRefutations"
+theorem_name = "refute_step_v2_bits_transmute_fnptr_width"
+sanity_module = "StepRvaluesSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_aggregate_union_dst_ty"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/RvaluesV2.lean"
+target_module = "Trusted/MirSemantics/Step/RvaluesV2"
+description = "evalRvalueV2 .aggregateUnion requires destination type to match unionTy"
+anchor = '''
+    | .union_ _ fs =>
+      if !MirTy.beq dstTy unionTy || !isSupportedV2DataTy unionTy then
+        .error .unsupported'''
+replacement = '''
+    | .union_ _ fs =>
+      if !isSupportedV2DataTy unionTy then
+        .error .unsupported'''
+fixture_module = "StepRvaluesRefutations"
+theorem_name = "refute_step_v2_aggregate_union_uninit_tail"
+sanity_module = "StepRvaluesSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_aggregate_union_uninit_tail"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/RvaluesV2.lean"
+target_module = "Trusted/MirSemantics/Step/RvaluesV2"
+description = "evalRvalueV2 .aggregateUnion pads trailing bytes beyond the initialized field with .uninit (not zero)"
+anchor = "                    fBytes ++ List.replicate (uLay.size - fBytes.length) .uninit"
+replacement = "                    fBytes ++ List.replicate (uLay.size - fBytes.length) (.init 0 none)"
+fixture_module = "StepRvaluesRefutations"
+theorem_name = "refute_step_v2_aggregate_union_uninit_tail"
+sanity_module = "StepRvaluesSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_aggregate_raw_ptr_no_const_to_mut"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/RvaluesV2.lean"
+target_module = "Trusted/MirSemantics/Step/RvaluesV2"
+description = "evalRvalueV2 .aggregateRawPtr refuses fabricating *mut from a *const data pointer"
+anchor = '''
+        if isUnsizedTy dataPt || !IntWidth.beq p.width .isize ||
+            (Mutability.beq dataMut .shared && Mutability.beq mutability .mut) then
+          .error .unsupported'''
+replacement = '''
+        if isUnsizedTy dataPt || !IntWidth.beq p.width .isize then
+          .error .unsupported'''
+fixture_module = "StepRvaluesRefutations"
+theorem_name = "refute_step_v2_aggregate_raw_ptr_no_const_to_mut"
 sanity_module = "StepRvaluesSanity"
 needs_wf_helper = false

@@ -378,14 +378,31 @@ mutual
     | .option e | .rangeTo e | .rangeFrom e | .range e => tyHasRawPtrV2 e
     | .tuple fs => tyListHasRawPtrV2 fs
     | .struct_ _ fs | .adtEnum _ fs => tyListHasRawPtrV2 fs
+    | .union_ _ fs => tyListHasRawPtrV2 fs
     | .vec elem => tyHasRawPtrV2 elem
     | .box pointee => tyHasRawPtrV2 pointee
     | .recAdt _ defn => tyHasRawPtrV2 defn
     -- A back edge stands for its enclosing binder, whose `defn` is scanned by
     -- the `.recAdt` arm.
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char | .str
-    | .fmtFormatter | .ordering | .enum _ | .ref _ _ | .slice _ | .recSelf _
-    | .dynTrait _ | .dynMetadata _ | .unsupported => false
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .unit
+    | .never
+    | .char
+    | .str
+    | .ordering
+    | .enum _
+    | .ref _ _
+    | .slice _
+    | .recSelf _
+    | .dynTrait _
+    | .dynMetadata _
+    | .unsupported
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _ => false
 
   noncomputable def tyListHasRawPtrV2 : List MirTy → Bool
     | [] => false
@@ -405,12 +422,27 @@ mutual
     | .array elem _ => tyHasRawPtrTb elem
     | .option e | .rangeTo e | .rangeFrom e | .range e => tyHasRawPtrTb e
     | .tuple fs => tyListHasRawPtrTb fs
-    | .struct_ _ fs | .adtEnum _ fs => tyListHasRawPtrTb fs
+    | .struct_ _ fs | .union_ _ fs | .adtEnum _ fs => tyListHasRawPtrTb fs
     | .vec elem => tyHasRawPtrTb elem
     | .box pointee => tyHasRawPtrTb pointee
     | .recAdt _ defn => tyHasRawPtrTb defn
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .fmtFormatter | .unit | .never | .char | .str | .ordering | .enum _
-    | .recSelf _ | .dynTrait _ | .dynMetadata _ | .unsupported => false
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .unit
+    | .never
+    | .char
+    | .str
+    | .ordering
+    | .enum _
+    | .recSelf _
+    | .dynTrait _
+    | .dynMetadata _
+    | .unsupported
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _ => false
 
   noncomputable def tyListHasRawPtrTb : List MirTy → Bool
     | [] => false
@@ -427,10 +459,25 @@ mutual
     | .ref _ pt | .rawPtr _ pt => tyHasHeapHandleTb pt
     | .slice elem | .array elem _ | .option elem
     | .rangeTo elem | .rangeFrom elem | .range elem => tyHasHeapHandleTb elem
-    | .tuple fs | .struct_ _ fs | .adtEnum _ fs => tyListHasHeapHandleTb fs
+    | .tuple fs | .struct_ _ fs | .union_ _ fs | .adtEnum _ fs => tyListHasHeapHandleTb fs
     | .recAdt _ defn => tyHasHeapHandleTb defn
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .fmtFormatter | .unit | .never | .char | .str | .ordering | .enum _
-    | .recSelf _ | .dynTrait _ | .dynMetadata _ | .unsupported => false
+    | .bool
+    | .int _ _
+    | .nonZero _ _
+    | .float _
+    | .unit
+    | .never
+    | .char
+    | .str
+    | .ordering
+    | .enum _
+    | .recSelf _
+    | .dynTrait _
+    | .dynMetadata _
+    | .unsupported
+    | .fmtFormatter
+    | .fnDef _
+    | .fnPtr _ => false
 
   noncomputable def tyListHasHeapHandleTb : List MirTy → Bool
     | [] => false

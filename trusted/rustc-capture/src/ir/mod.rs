@@ -35,14 +35,15 @@ pub use terminators::{
     AbiKind, AssertKind, CallVia, CoreCallOp, SysrootNumKind, SysrootNumOp, Terminator,
     UnwindAction, UnwindTerminateReason, VTableDesc, VTableMethodEntry,
 };
+#[cfg(test)]
+pub use types::check_use_retag;
 pub use types::{
     AdtEnumTy, AdtTagEncoding, ConstLit, EnumTagRepr, EnumTy, FloatWidth, IntTy, IntWidth,
     KeyedEnum, Mutability, OptionHandleNicheKind, RodataByte, StructTy, TbFreezeSpan,
-    TbLocalFacts, Ty, check_enum_instance_ids, check_niche_option_handle_layout,
-    check_synthetic_struct_ids, check_vec_layout, synthetic_struct_id, validate_constant,
+    TbLocalFacts, Ty, UnionTy, check_enum_instance_ids, check_niche_option_handle_layout,
+    check_synthetic_struct_ids, check_synthetic_union_ids, check_vec_layout, synthetic_struct_id,
+    validate_constant,
 };
-#[cfg(test)]
-pub use types::check_use_retag;
 
 // Version 4 widens integer widths to include `i128` (`IntWidth::I128`), encodes
 // 128-bit bit-pattern fields (`ConstLit::Scalar.bits`, `EnumTy.discriminants`,

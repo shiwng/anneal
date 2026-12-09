@@ -145,6 +145,47 @@ noncomputable def updateValAtProjV2 :
             | none => .error .unsupported
       | _, _ => .error .unsupported
     | _ => .error .unsupported
+  | .union_ l fs, .bytes bs, .field idx fTy :: rest, newVal =>
+    if !isSupportedV2DataTy (.union_ l fs) then
+      .error .unsupported
+    else
+      match layoutOfTyV2 (.union_ l fs), getElem? fs idx with
+      | some uLay, some elemTy =>
+        if !Nat.beq bs.length uLay.size || !unionBytesNoProv bs ||
+            !MirTy.beq elemTy fTy then
+          .error .unsupported
+        else
+          match layoutOfTyV2 elemTy with
+          | none => .error .unsupported
+          | some fLay =>
+            if !Nat.ble fLay.size bs.length then
+              .error .unsupported
+            else
+              let updRes : Except FaultKind Val :=
+                match rest with
+                | [] =>
+                  if checkValV2 newVal elemTy then .ok newVal
+                  else .error .unsupported
+                | _ :: _ =>
+                  match decodeValV2 profileV2TargetEndian elemTy
+                      (bs.take fLay.size) with
+                  | .error k => .error k
+                  | .ok none => .error .undefined
+                  | .ok (some oldElem) =>
+                    updateValAtProjV2 elemTy oldElem rest newVal
+              match updRes with
+              | .error k => .error k
+              | .ok elem' =>
+                match encodeValV2 profileV2TargetEndian elemTy elem' with
+                | .error k => .error k
+                | .ok fBytes =>
+                  if !unionBytesNoProv fBytes then
+                    .error .unsupported
+                  else
+                    match overwriteBytesAt bs 0 fBytes with
+                    | some bs' => .ok (.bytes bs')
+                    | none => .error .unsupported
+      | _, _ => .error .unsupported
   | _, _, _, _ => .error .unsupported
 
 /-- Validate a non-deref `.field` / `.constantIndex` projection tail against
@@ -161,7 +202,8 @@ noncomputable def validatePlaceProjV2 :
     | .error k => .error k
     | .ok _ => validatePlaceProjV2 elem rest
   | .tuple fs, .field idx fTy :: rest
-  | .struct_ _ fs, .field idx fTy :: rest =>
+  | .struct_ _ fs, .field idx fTy :: rest
+  | .union_ _ fs, .field idx fTy :: rest =>
     match getElem? fs idx with
     | some t =>
       if MirTy.beq t fTy then validatePlaceProjV2 t rest
@@ -413,7 +455,24 @@ noncomputable def writePlaceDestV2 (locals : List LocalSlot)
           match setElem? locals localId (.immediate (some updated)) with
           | some locals1 => .ok (locals1, mem)
           | none => .error .unsupported
-      | some (.immediate none) | some (.partialTuple _) | some (.movedEnumDiscr _) => .error .unsupported
+      | some (.immediate none) =>
+        match baseTy, projs with
+        | .union_ l fs, [.field _ _] =>
+          if !isSupportedV2DataTy (.union_ l fs) then
+            .error .unsupported
+          else
+            match layoutOfTyV2 (.union_ l fs) with
+            | none => .error .unsupported
+            | some uLay =>
+              match updateValAtProjV2 (.union_ l fs)
+                  (.bytes (List.replicate uLay.size .uninit)) projs val with
+              | .error k => .error k
+              | .ok updated =>
+                match setElem? locals localId (.immediate (some updated)) with
+                | some locals1 => .ok (locals1, mem)
+                | none => .error .unsupported
+        | _, _ => .error .unsupported
+      | some (.partialTuple _) | some (.movedEnumDiscr _) => .error .unsupported
       | some (.indirect mplace) =>
         match projectMemoryLayoutV2 baseTy projs with
         | .error k => .error k
@@ -544,10 +603,11 @@ inductive TupleCopyPayloadV2 where
 mutual
   /-- Classify `ty` into its `CopyReprV2` representation class. -/
   noncomputable def copyReprOfTyV2 : MirTy → CopyReprV2
-    | .unit | .never => .zst 0
+    | .unit | .never | .fnDef _ => .zst 0
     | .bool | .ordering => .scalar 0
     | .int w _ | .nonZero w _ => .scalar (intLayout w).alignLog2
     | .float w => .scalar (intLayout w.bitsWidth).alignLog2
+    | .fnPtr _ => .scalar 3
     | .char => .scalar 2
     | .enum ety =>
       if !enumAdmitted ety then
@@ -593,6 +653,11 @@ mutual
     -- `.memoryCopy` otherwise. An inline back edge has no layout.
     | .struct_ l fs =>
       match layoutOfArrayV2 (.struct_ l fs) with
+      | some lay =>
+        if Nat.beq lay.size 0 then .zst lay.alignLog2 else .memoryCopy
+      | none => .memoryCopy
+    | .union_ l fs =>
+      match layoutOfArrayV2 (.union_ l fs) with
       | some lay =>
         if Nat.beq lay.size 0 then .zst lay.alignLog2 else .memoryCopy
       | none => .memoryCopy
@@ -675,6 +740,16 @@ noncomputable def normalizeImmProjPathV2 :
     | some elemTy =>
       if !MirTy.beq elemTy fTy then none
       else (normalizeImmProjPathV2 elemTy rest).map (.field idx :: ·)
+    | none => none
+  -- Union fields all overlap at byte offset 0, so a validated field path
+  -- normalizes to `[]` (whole-union span), preserving disjointness for
+  -- distinct locals and outer struct/tuple sibling fields while detecting
+  -- any same-union overlap.
+  | .union_ _ fs, .field idx fTy :: rest =>
+    match getElem? fs idx with
+    | some elemTy =>
+      if !MirTy.beq elemTy fTy then none
+      else (normalizeImmProjPathV2 elemTy rest).map (fun _ => [])
     | none => none
   | .rangeTo (.int .isize false), .field 0 fTy :: rest
   | .rangeFrom (.int .isize false), .field 0 fTy :: rest =>
@@ -1133,7 +1208,36 @@ noncomputable def checkAssignCopyHazardV2 (bodyLocals : List MirTy)
   | .use (.constant _) | .useRetag (.constant _)
   | .binaryOp _ _ _ | .unaryOp _ _ | .cast _ _ _ | .discriminant _
   | .ref _ _ | .addressOf _ _ | .fakeAddressOf _ | .aggregateRangeTo _ _
-  | .aggregateRangeFrom _ _ | .aggregateOrdering _ | .unsupported => .ok ()
+  | .aggregateRangeFrom _ _ | .aggregateOrdering _
+  | .aggregateRawPtr _ _ _ _ | .unsupported => .ok ()
+  | .aggregateUnion _ _ (.constant _) => .ok ()
+  | .aggregateUnion unionTy fieldIdx (.copy src)
+  | .aggregateUnion unionTy fieldIdx (.move src) =>
+    match unionTy with
+    | .union_ _ fs =>
+      if !MirTy.beq dstTy unionTy then
+        .error .unsupported
+      else
+        match getElem? fs fieldIdx with
+        | none => .error .unsupported
+        | some fTy =>
+          if !isMemoryCopyReprTyV2 fTy then
+            .ok ()
+          else
+            match destCopySpanV2 locals dest dstTy,
+                srcPlaceCopySpanV2 bodyLocals locals mem src,
+                layoutOfTyV2 fTy with
+            | some baseSpan, some opSpan, some fLay =>
+              let fieldSpan : CopyPlaceSpanV2 :=
+                match baseSpan with
+                | .memRange aid off _ => .memRange aid off fLay.size
+                | .immPath lid steps => .immPath lid steps
+              if copySpansOverlapV2 fieldSpan opSpan then
+                .error .undefined
+              else
+                .ok ()
+            | _, _, _ => .error .unsupported
+    | _ => .error .unsupported
   | .aggregateRange elemTy startOp endOp =>
     match copyReprOfTyV2 dstTy with
     | .zst _ => .ok ()
