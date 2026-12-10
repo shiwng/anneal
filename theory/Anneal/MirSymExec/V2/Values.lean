@@ -84,7 +84,7 @@ private noncomputable def isIntMirTy : MirTy → Bool
   | .bool | .unit | .never | .char | .str | .ordering | .enum _
   | .rawPtr _ _ | .ref _ _ | .slice _ | .rangeTo _ | .rangeFrom _
   | .range _ | .option _ | .tuple _ | .array _ _ | .vec _ | .box _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
+  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
   | .unsupported => false
 
 private noncomputable def isStrTy : MirTy → Bool
@@ -92,7 +92,7 @@ private noncomputable def isStrTy : MirTy → Bool
   | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
   | .rawPtr _ _ | .ref _ _ | .slice _ | .rangeTo _ | .rangeFrom _
   | .range _ | .option _ | .tuple _ | .array _ _ | .vec _ | .box _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
+  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
   | .unsupported => false
 
 private noncomputable def isSharedIntRef : MirTy → Bool
@@ -101,7 +101,7 @@ private noncomputable def isSharedIntRef : MirTy → Bool
   | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
   | .enum _ | .rawPtr _ _ | .slice _ | .rangeTo _ | .rangeFrom _
   | .range _ | .option _ | .tuple _ | .array _ _ | .vec _ | .box _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
+  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
   | .unsupported => false
 
 private noncomputable def isSharedStrRef : MirTy → Bool
@@ -110,7 +110,7 @@ private noncomputable def isSharedStrRef : MirTy → Bool
   | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
   | .enum _ | .rawPtr _ _ | .slice _ | .rangeTo _ | .rangeFrom _
   | .range _ | .option _ | .tuple _ | .array _ _ | .vec _ | .box _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
+  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
   | .unsupported => false
 
 private noncomputable def isRefOrStrTy : MirTy → Bool
@@ -119,14 +119,14 @@ private noncomputable def isRefOrStrTy : MirTy → Bool
   | .bool | .int _ _ | .unit | .never | .char | .ordering | .enum _
   | .rawPtr _ _ | .slice _ | .rangeTo _ | .rangeFrom _ | .range _
   | .option _ | .tuple _ | .array _ _ | .vec _ | .box _ | .struct_ _ _
-  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => false
+  | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported => false
 
 private noncomputable def isSliceTy : MirTy → Bool
   | .slice _ => true
   | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
   | .enum _ | .rawPtr _ _ | .ref _ _ | .rangeTo _ | .rangeFrom _
   | .range _ | .option _ | .tuple _ | .array _ _ | .vec _ | .box _
-  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
+  | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _
   | .unsupported => false
 
 private noncomputable def isPtrOrSliceVal : Val → Bool
@@ -150,7 +150,7 @@ private noncomputable def isDynTraitTy : MirTy → Bool
   | .ordering | .enum _ | .ref _ _ | .rawPtr _ _ | .slice _ | .str
   | .array _ _ | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _
   | .option _ | .tuple _ | .struct_ _ _ | .recAdt _ _ | .recSelf _
-  | .adtEnum _ _ | .dynMetadata _ | .fmtFormatter | .unsupported => false
+  | .adtEnum _ _ | .dynMetadata _ | .simd _ _ _ | .fmtFormatter | .unsupported => false
 
 private theorem bool_false_ne_true : false ≠ true := Bool.noConfusion
 
@@ -372,7 +372,7 @@ private theorem eq_fmtFormatter_of_beq {t : MirTy} :
   | bool | int _ _ | unit | never | char | ordering | enum _ | tuple _
   | ref _ _ | rawPtr _ _ | slice _ | str | array _ _ | vec _ | box _
   | rangeTo _ | rangeFrom _ | range _ | option _ | struct_ _ _ | recAdt _ _
-  | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | unsupported =>
+  | recSelf _ | adtEnum _ _ | nonZero _ _ | float _ | simd _ _ _ | dynTrait _ | dynMetadata _ | unsupported =>
     exact Function.comp False.elim bool_false_ne_true
 
 private theorem refValidInMem_ptr_eq (m : MemoryState) (reqMut : Mutability)
@@ -795,7 +795,7 @@ tuple, struct, `Option`, array, or `adtEnum` variant traversed by
     | .struct_ _ ts => mirTyListAll (tyHasNoRefV2Go fuel) ts
     | .recAdt _ _ => true
     | .recSelf _ => true
-    | .nonZero _ _ | .float _ | .fmtFormatter => true
+    | .nonZero _ _ | .float _ | .simd _ _ _ | .fmtFormatter => true
     | .adtEnum _ ts => mirTyListAll (tyHasNoRefV2Go fuel) ts
     | .dynTrait _ => true
     | .dynMetadata _ => true
@@ -838,7 +838,7 @@ private theorem refAllocIds_nil_of_noRefGo :
     cases ty with
     | bool | int _ _ | unit | never | char | ordering | enum _
     | rawPtr _ _ | slice _ | str | vec _ | box _ | rangeTo _ | rangeFrom _
-    | range _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported => cases v <;> rfl
+    | range _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | simd _ _ _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported => cases v <;> rfl
     | ref _ _ => cases hN
     | tuple ts =>
       cases v with
@@ -924,7 +924,7 @@ inside `ty` is validated by `refsValidInMem`. -/
     | .struct_ _ ts => mirTyListAll (refsTrackedByValidV2Go fuel) ts
     | .recAdt _ _ => true
     | .recSelf _ => true
-    | .nonZero _ _ | .float _ | .fmtFormatter => true
+    | .nonZero _ _ | .float _ | .simd _ _ _ | .fmtFormatter => true
     | .adtEnum l ts =>
       if isRefEnumTyV2 (.adtEnum l ts) then mirTyListAll (refsTrackedByValidV2Go fuel) ts
       else mirTyListAll (tyHasNoRefV2Go fuel) ts
@@ -989,7 +989,7 @@ private theorem refsStayInCallerMem_of_callerScope_refsValidGo (cm : CallerMemor
     cases ty with
     | bool | int _ _ | unit | never | char | ordering | enum _
     | rawPtr _ _ | slice _ | str | vec _ | box _ | rangeTo _ | rangeFrom _
-    | range _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported => cases v <;> rfl
+    | range _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | simd _ _ _ | dynTrait _ | dynMetadata _ | fmtFormatter | unsupported => cases v <;> rfl
     | ref reqMut pt =>
       exact refsStay_of_refValid_callerScope hScope reqMut pt v hV
     | tuple ts =>
@@ -1092,7 +1092,7 @@ private theorem refsStayInCallerMem_of_callerScope_refsValidGo (cm : CallerMemor
               | bool | int _ _ | unit | never | char | ordering | enum _
               | tuple _ | ref _ _ | rawPtr _ _ | slice _ | str | array _ _
               | vec _ | box _ | rangeTo _ | rangeFrom _ | range _
-              | option _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
+              | option _ | recAdt _ _ | recSelf _ | nonZero _ _ | float _ | simd _ _ _ | dynTrait _ | dynMetadata _ | fmtFormatter | adtEnum _ _
               | unsupported => cases hV
           | bool _ | scalar _ | char _ | ordering _ | unit | enumVal _ _
           | ptr _ | slicePtr _ _ | dynPtr _ _ | dynMeta _ | array _
@@ -1468,12 +1468,12 @@ initialized values (`0` `_sparseCasesOn`). -/
       | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
       | .enum _ | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .array _ _
       | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-      | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported =>
+      | .struct_ _ _ | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported =>
         .error .unsupported
     | .bool | .int _ _ | .unit | .never | .char | .str
     | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .array _ _ | .vec _
     | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .struct_ _ _
-    | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported => .error .unsupported
+    | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported => .error .unsupported
   match res with
   | .ok (dVal, _, _) => some dVal
   | .error _ => none

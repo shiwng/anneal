@@ -535,8 +535,9 @@ mutual
     | .rangeTo p | .rangeFrom p | .range p | .option p =>
       tyDynTraitIdsAdmittedV2 vtables p
     | .recAdt _ defn => tyDynTraitIdsAdmittedV2 vtables defn
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char | .str
-    | .fmtFormatter | .ordering | .enum _ | .recSelf _ | .unsupported => true
+    | .bool | .int _ _ | .nonZero _ _ | .float _ | .simd _ _ _ | .unit | .never
+    | .char | .str | .fmtFormatter | .ordering | .enum _ | .recSelf _
+    | .unsupported => true
 
   /-- Elementwise `tyDynTraitIdsAdmittedV2`. -/
   noncomputable def tyListDynTraitIdsAdmittedV2 (vtables : List VTableDesc) :
@@ -686,7 +687,8 @@ noncomputable def coreCallOpDynTraitIdsAdmittedV2 (vtables : List VTableDesc) :
   | .cellNew ty | .cellAsPtr ty | .cellGet ty | .cellSet ty
   | .cellReplace ty | .cellGetMut ty | .cellIntoInner ty
   | .arrayEq ty _ | .vecNew ty | .vecWithCapacity ty | .boxNew ty
-  | .partialEqNe ty | .scalarClone ty =>
+  | .partialEqNe ty | .scalarClone ty
+  | .simdSplat ty | .simdFromArray ty | .simdToArray ty =>
     tyDynTraitIdsAdmittedV2 vtables ty
   | .tryBranchResult ok err | .fromResidualResult ok err =>
     tyDynTraitIdsAdmittedV2 vtables ok && tyDynTraitIdsAdmittedV2 vtables err

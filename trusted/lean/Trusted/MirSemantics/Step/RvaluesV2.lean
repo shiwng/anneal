@@ -888,6 +888,7 @@ mutual
   noncomputable def isTransmuteDataTyV2 : MirTy → Bool
     | .bool | .int _ _ | .nonZero _ _ | .float _ | .char | .ordering | .unit
     | .never => true
+    | .simd elem lanes alignLog2 => simdAdmitted elem lanes alignLog2
     | .enum ety => enumAdmitted ety
     | .option inner => isSizedNoRefV2Ty (.option inner)
     | .array elem _ => isTransmuteDataTyV2 elem

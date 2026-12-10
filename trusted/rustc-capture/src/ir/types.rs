@@ -87,6 +87,86 @@ impl FloatWidth {
     }
 }
 
+/// Element scalar type of a fixed-width packed SIMD vector (`Ty::Simd`),
+/// corresponding 1-to-1 to `Trusted.MirAst.SimdElemTy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SimdElemTy {
+    Int(IntTy),
+    Float { width: FloatWidth },
+}
+
+/// Maximum lane count admitted by `rustc` (`MAX_SIMD_LANES = 32768`,
+/// matching `Trusted.MirSemantics.simdAdmitted`).
+pub const MAX_SIMD_LANES: usize = 32_768;
+
+impl SimdElemTy {
+    pub const fn byte_size(self) -> usize {
+        match self {
+            Self::Int(ity) => (ity.width.bits() / 8) as usize,
+            Self::Float { width } => (width.bits_width().bits() / 8) as usize,
+        }
+    }
+
+    pub const fn align_log2(self) -> u32 {
+        match self {
+            Self::Int(ity) => match ity.width {
+                IntWidth::I8 => 0,
+                IntWidth::I16 => 1,
+                IntWidth::I32 => 2,
+                IntWidth::I64 | IntWidth::Isize => 3,
+                IntWidth::I128 => 4,
+            },
+            Self::Float { width } => match width {
+                FloatWidth::F32 => 2,
+                FloatWidth::F64 => 3,
+            },
+        }
+    }
+
+    pub fn to_ty(self) -> Ty {
+        match self {
+            Self::Int(ity) => Ty::Int(ity),
+            Self::Float { width } => Ty::Float { width },
+        }
+    }
+
+    pub fn lean_expr(self) -> String {
+        match self {
+            Self::Int(ity) => format!(
+                "(Trusted.MirAst.SimdElemTy.int Trusted.MirAst.IntWidth.{} {})",
+                ity.width.lean_name(),
+                ity.signed
+            ),
+            Self::Float { width } => format!(
+                "(Trusted.MirAst.SimdElemTy.float Trusted.MirAst.FloatWidth.{})",
+                width.lean_name()
+            ),
+        }
+    }
+}
+
+/// Whether `Ty::Simd { elem, lanes, align_log2 }` satisfies
+/// `Trusted.MirSemantics.simdAdmitted`: `1 <= lanes <= 32768`, byte size
+/// strictly below `2^61`, `elem.align_log2() <= align_log2 <= 29`, and
+/// byte size divisible by `2^align_log2` (zero trailing padding).
+pub const fn simd_admitted(elem: SimdElemTy, lanes: usize, align_log2: u32) -> bool {
+    if lanes == 0 || lanes > MAX_SIMD_LANES {
+        return false;
+    }
+    let Some(size) = lanes.checked_mul(elem.byte_size()) else {
+        return false;
+    };
+    if (size as u64) >= (1u64 << 61) {
+        return false;
+    }
+    if align_log2 < elem.align_log2() || align_log2 > 29 {
+        return false;
+    }
+    let align_bytes = 1usize << align_log2;
+    size % align_bytes == 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct IntTy {
     pub width: IntWidth,
@@ -1185,6 +1265,15 @@ pub enum Ty {
     /// accesses, and constants are admitted for it; float arithmetic,
     /// comparisons, and casts stay refused.
     Float { width: FloatWidth },
+    /// Fixed-width packed `#[repr(simd)]` vector (`Trusted.MirAst.MirTy.simd`)
+    /// with zero trailing padding (`size = lanes * elem.byte_size()`,
+    /// `align = 2^align_log2`), covering `core::arch` vector types (`__m128*`,
+    /// `__m256*`, `__m512*`) and `core::simd::Simd<T, N>`.
+    Simd {
+        elem: SimdElemTy,
+        lanes: usize,
+        align_log2: u32,
+    },
     /// `core::fmt::Formatter<'_>` (`Trusted.MirAst.MirTy.fmtFormatter`): an
     /// opaque layout-less sysroot formatting buffer admitted strictly behind
     /// `&mut` (`&mut Formatter<'_>`). Owned `Formatter`, `&Formatter`, raw
@@ -1226,6 +1315,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RawPtr { .. }
@@ -1285,6 +1375,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::Ref { .. }
@@ -1325,6 +1416,7 @@ impl Ty {
             Self::Struct(sty) => sty.fields().iter().all(Self::is_supported_v2_data),
             Self::OverflowPair(_) => false,
             Self::NonZero(_) | Self::Float { .. } => true,
+            Self::Simd { elem, lanes, align_log2 } => simd_admitted(*elem, *lanes, *align_log2),
             Self::AdtEnum(aty) => aty.variants().iter().all(Self::is_supported_v2_data),
             _ => self.is_supported_scalar_or_unit(),
         }
@@ -1343,6 +1435,7 @@ impl Ty {
             | Self::Struct(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::OverflowPair(_)
             | Self::Tuple { .. }
             | Self::Ref { .. }
@@ -1381,6 +1474,13 @@ impl Ty {
                 signed: false,
             })
             .v2_layout(),
+            Self::Simd { elem, lanes, align_log2 } => {
+                if simd_admitted(*elem, *lanes, *align_log2) {
+                    Some((lanes * elem.byte_size(), *align_log2))
+                } else {
+                    None
+                }
+            }
             Self::Char => Some((4, 2)),
             Self::Unit | Self::Never => Some((0, 0)),
             Self::Enum(ety) => match ety.tag_repr() {
@@ -1489,6 +1589,7 @@ impl Ty {
             | Self::Unit
             | Self::Never
             | Self::Enum(_) => true,
+            Self::Simd { elem, lanes, align_log2 } => simd_admitted(*elem, *lanes, *align_log2),
             Self::Option { elem } => {
                 elem.is_sized_no_ref() && elem.is_option_payload_supported_v2()
             }
@@ -1541,6 +1642,7 @@ impl Ty {
             | Self::NonZero(_)
             | Self::Float { .. }
             | Self::Enum(_) => true,
+            Self::Simd { elem, lanes, align_log2 } => simd_admitted(*elem, *lanes, *align_log2),
             Self::Option { elem } => elem.is_sized_no_ref() && elem.is_option_payload_supported_v2(),
             Self::Array { elem, .. } => elem.is_transmute_data_v2(),
             Self::Struct(sty) => sty.fields().iter().all(Self::is_transmute_data_v2),
@@ -1761,6 +1863,7 @@ impl Ty {
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::DynMetadata { .. } => true,
+            Self::Simd { elem, lanes, align_log2 } => simd_admitted(*elem, *lanes, *align_log2),
             Self::Array { elem, .. } => {
                 elem.is_supported_v2_data()
                     || elem.is_owned_data()
@@ -1908,6 +2011,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::Ref { .. }
@@ -1946,6 +2050,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RawPtr { .. }
@@ -1985,6 +2090,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::Ref { .. }
@@ -2088,6 +2194,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RecSelf { .. }
@@ -2125,6 +2232,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RecSelf { .. }
@@ -2164,6 +2272,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RecSelf { .. } => false,
@@ -2214,6 +2323,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::RecSelf { .. } => {}
@@ -2236,6 +2346,7 @@ impl Ty {
             | Self::Option { .. }
             | Self::RawPtr { .. }
             | Self::Vec { .. } => true,
+            Self::Simd { elem, lanes, align_log2 } => simd_admitted(*elem, *lanes, *align_log2),
             Self::Never
             | Self::Str
             | Self::FmtFormatter
@@ -2297,6 +2408,7 @@ impl Ty {
             | Self::RecSelf { .. }
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::AdtEnum(_)
             | Self::DynTrait { .. }
             | Self::DynMetadata { .. } => true,
@@ -2399,6 +2511,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::DynTrait { .. }
@@ -2573,6 +2686,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::DynTrait { .. }
@@ -2674,6 +2788,7 @@ impl Ty {
             | Self::Int(_)
             | Self::NonZero(_)
             | Self::Float { .. }
+            | Self::Simd { .. }
             | Self::Enum(_)
             | Self::OverflowPair(_)
             | Self::DynTrait { .. }
@@ -2692,7 +2807,8 @@ impl Ty {
             | Self::FmtFormatter
             | Self::Int(_)
             | Self::NonZero(_)
-            | Self::Float { .. } => 1,
+            | Self::Float { .. }
+            | Self::Simd { .. } => 1,
             Self::OverflowPair(_) => 3,
             Self::Enum(ety) => 1 + ety.discriminants.len(),
             Self::Tuple { fields } => 1 + fields.iter().map(Self::ast_nodes).sum::<usize>(),
@@ -3091,6 +3207,23 @@ pub fn validate_constant(ty: &Ty, lit: &ConstLit) -> Result<(), String> {
             Ok(())
         }
         (Ty::Float { .. }, _) => Err("float constant must use Scalar literal".into()),
+        (
+            Ty::Simd { elem, lanes, align_log2 },
+            ConstLit::RodataBytes { bytes },
+        ) => {
+            if !simd_admitted(*elem, *lanes, *align_log2) {
+                return Err(format!("unadmitted SIMD constant type {ty:?}"));
+            }
+            let expected_size = lanes * elem.byte_size();
+            if bytes.len() != expected_size {
+                return Err(format!(
+                    "SIMD constant byte length {} disagrees with layout size {expected_size}",
+                    bytes.len()
+                ));
+            }
+            Ok(())
+        }
+        (Ty::Simd { .. }, _) => Err("SIMD constant must use RodataBytes literal".into()),
         // A zero-sized struct value is the compiler's `ZeroSized` constant
         // ("Only for ZSTs."), and every other struct constant is a by-value
         // byte image of its full layout size, padding included.

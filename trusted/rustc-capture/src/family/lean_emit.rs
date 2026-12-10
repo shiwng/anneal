@@ -682,6 +682,11 @@ fn render_ir_ty(ty: &Ty) -> Result<String, String> {
         Ty::Slice { elem } => format!("(Trusted.MirAst.MirTy.slice {})", render_ir_ty(elem)?),
         Ty::Str => "Trusted.MirAst.MirTy.str".to_owned(),
         Ty::FmtFormatter => "Trusted.MirAst.MirTy.fmtFormatter".to_owned(),
+        Ty::Simd {
+            elem,
+            lanes,
+            align_log2,
+        } => format!("(Trusted.MirAst.MirTy.simd {} {lanes} {align_log2})", elem.lean_expr()),
         Ty::Array { elem, len } => {
             format!("(Trusted.MirAst.MirTy.array {} {len})", render_ir_ty(elem)?)
         }

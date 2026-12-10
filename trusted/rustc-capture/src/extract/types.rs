@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use rustc_abi::{
-    FieldIdx, FieldsShape, HasDataLayout, Integer, Primitive, Size, TagEncoding, VariantIdx,
-    Variants,
+    BackendRepr, FieldIdx, FieldsShape, HasDataLayout, Integer, Primitive, Size, TagEncoding,
+    VariantIdx, Variants,
 };
 use rustc_ast::Mutability;
 use rustc_hir as hir;
@@ -866,6 +866,19 @@ pub(super) fn ty_in<'tcx>(
             }
             Ok(ir::Ty::DynMetadata { trait_id })
         }
+        // Fixed-width packed `#[repr(simd)]` structs from sysroot `core`
+        // (`core::arch::*` vectors and `core::simd::Simd<T, N>`) or the local
+        // crate lower to `MirTy.simd` after verifying `FieldsShape::Array`,
+        // zero trailing padding, and natural lane layout against `layout_of`.
+        // `compiler/rustc_ty_utils/src/layout.rs`, `rust-lang/rust`
+        // `f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1`.
+        ty::Adt(adt, args)
+            if adt.is_struct()
+                && adt.repr().simd()
+                && (adt.did().is_local() || core_def_path(tcx, adt.did()).is_some()) =>
+        {
+            simd_ty(tcx, t, adt, args)
+        }
         // `Trusted.MirAst.EnumTy` keys nominal enum identity by the `u32` that
         // `enum_id` derives from the enum's semantic path, so the key does not
         // move when unrelated items shift compiler indices. This arm admits
@@ -980,6 +993,211 @@ pub(super) fn ty_in<'tcx>(
         }
         _ => Err(format!("unsupported type: {t:?}")),
     }
+}
+
+/// Lower a fixed-width packed `#[repr(simd)]` struct from sysroot `core` or the
+/// local crate into [`ir::Ty::Simd`], verifying zero trailing padding,
+/// packed lane stride, and natural lane scalar layout against `rustc`'s
+/// `layout_of`.
+///
+/// Scalable vectors (`#[repr(scalable)]`), non-packed non-power-of-two SIMD
+/// structs with trailing padding (`layout.size != lanes * elem.byte_size()`),
+/// pointer/`bool`/`char`/`f16`/`f128` lanes, `Drop`, unsafe fields, `!Freeze`,
+/// and `!Unpin` types all fail closed.
+fn simd_ty<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: ty::Ty<'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    args: ty::GenericArgsRef<'tcx>,
+) -> Result<ir::Ty> {
+    let typing_env = TypingEnv::fully_monomorphized();
+    if adt.repr().scalable() {
+        return Err(format!("scalable SIMD vectors are unsupported: {t:?}"));
+    }
+    if adt.has_dtor(tcx) {
+        return Err(format!("SIMD structs with a Drop impl are unsupported: {t:?}"));
+    }
+    if t.has_unsafe_fields() || !t.is_freeze(tcx, typing_env) {
+        return Err(format!(
+            "interior-mutable or unsafe-field SIMD structs are unsupported: {t:?}"
+        ));
+    }
+    if !t.is_unpin(tcx, typing_env) {
+        return Err(format!("!Unpin SIMD structs are unsupported: {t:?}"));
+    }
+    if t.has_non_region_param()
+        || t.has_non_region_infer()
+        || t.has_escaping_bound_vars()
+        || t.references_error()
+    {
+        return Err(format!("non-monomorphic SIMD type is unsupported: {t:?}"));
+    }
+    let layout = tcx
+        .layout_of(typing_env.as_query_input(t))
+        .map_err(|err| format!("failed to compute SIMD layout for {t:?}: {err}"))?;
+    if layout.is_unsized() || layout.is_uninhabited() {
+        return Err(format!("unsized or uninhabited SIMD type is unsupported: {t:?}"));
+    }
+    if !matches!(layout.variants, Variants::Single { index } if index.as_usize() == 0) {
+        return Err(format!("unexpected SIMD variant layout: {t:?}"));
+    }
+    if matches!(layout.backend_repr, BackendRepr::SimdScalableVector { .. }) {
+        return Err(format!("scalable SIMD vectors are unsupported: {t:?}"));
+    }
+    let variant = adt.non_enum_variant();
+    let field_defs: Vec<_> = variant.fields.iter().collect();
+    let (elem_raw, count, stride_bytes) = match (&layout.fields, field_defs.as_slice()) {
+        (FieldsShape::Arbitrary { offsets, .. }, [single])
+            if offsets.len() == 1 && offsets[FieldIdx::ZERO].bytes() == 0 =>
+        {
+            let field_ty = tcx
+                .try_normalize_erasing_regions(typing_env, single.ty(tcx, args))
+                .map_err(|_| format!("unnormalizable SIMD field type in {t:?}"))?;
+            let ty::Array(arr_elem, len_const) = *field_ty.kind() else {
+                return Err(format!(
+                    "single-field SIMD struct lacks array field: {t:?}"
+                ));
+            };
+            let arr_len = len_const
+                .try_to_target_usize(tcx)
+                .ok_or_else(|| format!("non-constant SIMD array length in {t:?}"))?;
+            let field_layout = tcx
+                .layout_of(typing_env.as_query_input(field_ty))
+                .map_err(|err| format!("failed to compute SIMD array field layout for {t:?}: {err}"))?;
+            let FieldsShape::Array { stride, count } = &field_layout.fields else {
+                return Err(format!("unexpected SIMD inner array layout: {t:?}"));
+            };
+            if *count != arr_len {
+                return Err(format!(
+                    "SIMD array length {arr_len} disagrees with layout count {count}: {t:?}"
+                ));
+            }
+            match layout.backend_repr {
+                BackendRepr::SimdVector { count: vec_count, .. } if vec_count == arr_len => {}
+                BackendRepr::Memory { sized: true }
+                    if adt.repr().packed() && !arr_len.is_power_of_two() => {}
+                _ => {
+                    return Err(format!("unexpected SIMD backend repr for {t:?}"));
+                }
+            }
+            let elem_raw = tcx
+                .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(arr_elem))
+                .map_err(|_| format!("unnormalizable SIMD lane type in {t:?}"))?;
+            (elem_raw, arr_len, stride.bytes())
+        }
+        (FieldsShape::Array { stride, count }, fields) => {
+            let lanes = usize::try_from(*count)
+                .map_err(|_| format!("SIMD lane count {count} exceeds host usize: {t:?}"))?;
+            if lanes == 0 || lanes > ir::MAX_SIMD_LANES {
+                return Err(format!("unsupported SIMD lane count {lanes} in {t:?}"));
+            }
+            let elem_raw = match fields {
+                [single] => {
+                    let field_ty = tcx
+                        .try_normalize_erasing_regions(typing_env, single.ty(tcx, args))
+                        .map_err(|_| format!("unnormalizable SIMD field type in {t:?}"))?;
+                    match *field_ty.kind() {
+                        ty::Array(arr_elem, len_const) => {
+                            let arr_len = len_const
+                                .try_to_target_usize(tcx)
+                                .ok_or_else(|| format!("non-constant SIMD array length in {t:?}"))?;
+                            if arr_len != *count {
+                                return Err(format!(
+                                    "SIMD array length {arr_len} disagrees with layout count {count}: {t:?}"
+                                ));
+                            }
+                            tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(arr_elem))
+                                .map_err(|_| format!("unnormalizable SIMD lane type in {t:?}"))?
+                        }
+                        _ if lanes == 1 => field_ty,
+                        _ => {
+                            return Err(format!(
+                                "single-field SIMD struct with {lanes} lanes lacks array field: {t:?}"
+                            ));
+                        }
+                    }
+                }
+                fields if fields.len() == lanes => {
+                    let first = tcx
+                        .try_normalize_erasing_regions(typing_env, fields[0].ty(tcx, args))
+                        .map_err(|_| format!("unnormalizable SIMD lane type in {t:?}"))?;
+                    for field in &fields[1..] {
+                        let next = tcx
+                            .try_normalize_erasing_regions(typing_env, field.ty(tcx, args))
+                            .map_err(|_| format!("unnormalizable SIMD lane type in {t:?}"))?;
+                        if next != first {
+                            return Err(format!("heterogeneous SIMD fields are unsupported: {t:?}"));
+                        }
+                    }
+                    first
+                }
+                _ => {
+                    return Err(format!(
+                        "SIMD struct field count disagrees with {lanes} lanes: {t:?}"
+                    ));
+                }
+            };
+            (elem_raw, *count, stride.bytes())
+        }
+        _ => {
+            return Err(format!("unexpected SIMD field layout: {t:?}"));
+        }
+    };
+    let lanes = usize::try_from(count)
+        .map_err(|_| format!("SIMD lane count {count} exceeds host usize: {t:?}"))?;
+    if lanes == 0 || lanes > ir::MAX_SIMD_LANES {
+        return Err(format!("unsupported SIMD lane count {lanes} in {t:?}"));
+    }
+    let elem = match *elem_raw.kind() {
+        ty::Int(_) | ty::Uint(_) => ir::SimdElemTy::Int(int_ty(elem_raw)?),
+        ty::Float(ty::FloatTy::F32) => ir::SimdElemTy::Float {
+            width: ir::FloatWidth::F32,
+        },
+        ty::Float(ty::FloatTy::F64) => ir::SimdElemTy::Float {
+            width: ir::FloatWidth::F64,
+        },
+        _ => return Err(format!("unsupported SIMD lane type {elem_raw:?} in {t:?}")),
+    };
+    let elem_layout = tcx
+        .layout_of(typing_env.as_query_input(elem_raw))
+        .map_err(|err| format!("failed to compute SIMD lane layout for {elem_raw:?}: {err}"))?;
+    let elem_bytes = elem.byte_size() as u64;
+    if elem_layout.size.bytes() != elem_bytes
+        || elem_layout.align.abi.bytes() != (1u64 << elem.align_log2())
+    {
+        return Err(format!(
+            "SIMD lane layout disagrees with natural scalar layout for {t:?}"
+        ));
+    }
+    if stride_bytes != elem_bytes {
+        return Err(format!(
+            "SIMD lane stride {stride_bytes} disagrees with packed lane size {elem_bytes}: {t:?}"
+        ));
+    }
+    let expected_size = count
+        .checked_mul(elem_bytes)
+        .ok_or_else(|| format!("SIMD byte size overflow for {t:?}"))?;
+    if layout.size.bytes() != expected_size {
+        return Err(format!(
+            "SIMD struct with trailing padding (size {} != {expected_size}) is unsupported: {t:?}",
+            layout.size.bytes()
+        ));
+    }
+    let align_bytes = layout.align.abi.bytes();
+    if !align_bytes.is_power_of_two() {
+        return Err(format!("non-power-of-two SIMD alignment {align_bytes}: {t:?}"));
+    }
+    let align_log2 = align_bytes.trailing_zeros();
+    if !ir::simd_admitted(elem, lanes, align_log2) {
+        return Err(format!(
+            "SIMD layout ({elem:?}, lanes={lanes}, align_log2={align_log2}) is not admitted: {t:?}"
+        ));
+    }
+    Ok(ir::Ty::Simd {
+        elem,
+        lanes,
+        align_log2,
+    })
 }
 
 /// Translate a crate-local fieldless enum (non-generic or generic

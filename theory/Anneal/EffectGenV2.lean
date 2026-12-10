@@ -1847,7 +1847,10 @@ theorem termE {tg : LocalId → TagV2} {W : PtrVal → Prop}
     | cellReplace _
     | cellGetMut _
     | cellIntoInner _
-    | fmtWriteStr =>
+    | fmtWriteStr
+    | simdSplat _
+    | simdFromArray _
+    | simdToArray _ =>
       cases dst with
       | mk k projs => cases projs <;> cases tgt <;> (intro hOk; cases hOk)
     | _ =>

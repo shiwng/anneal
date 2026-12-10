@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use anneal_corpus_scan::RawFunctionInput;
-use rustc_abi::{Primitive, TagEncoding, Variants};
+use rustc_abi::{BackendRepr, FieldIdx, FieldsShape, Primitive, TagEncoding, Variants};
 use rustc_hir::LangItem;
 use rustc_middle::{
     mir,
@@ -36,6 +36,172 @@ enum TyCtx {
     Owned,
     Data,
     PtrOrRefStructField,
+}
+
+/// Whether `t` is an admitted fixed-width packed `#[repr(simd)]` struct
+/// matching `trusted/rustc-capture`'s `extract::types::simd_ty` (zero trailing
+/// padding, integer or `f32`/`f64` lanes, `1 <= lanes <= 32768`, from sysroot
+/// `core` or the local crate).
+pub(super) fn is_admitted_packed_simd_ty<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    t: Ty<'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    args: ty::GenericArgsRef<'tcx>,
+) -> bool {
+    let mono = TypingEnv::fully_monomorphized();
+    let r = adt.repr();
+    if !adt.is_struct()
+        || !r.simd()
+        || r.scalable()
+        || adt.has_dtor(tcx)
+        || t.has_unsafe_fields()
+        || !t.is_freeze(tcx, mono)
+        || !t.is_unpin(tcx, mono)
+        || t.has_non_region_param()
+        || t.has_non_region_infer()
+        || t.has_escaping_bound_vars()
+        || t.references_error()
+    {
+        return false;
+    }
+    if !adt.did().is_local()
+        && !ctfe::core_or_alloc_def_path(tcx, adt.did()).is_some_and(|p| p.starts_with("core::"))
+    {
+        return false;
+    }
+    let Ok(layout) = tcx.layout_of(mono.as_query_input(t)) else {
+        return false;
+    };
+    if layout.is_unsized()
+        || layout.is_uninhabited()
+        || !matches!(layout.variants, Variants::Single { index } if index.as_usize() == 0)
+        || matches!(layout.backend_repr, BackendRepr::SimdScalableVector { .. })
+    {
+        return false;
+    }
+    let variant = adt.non_enum_variant();
+    let field_defs: Vec<_> = variant.fields.iter().collect();
+    let (elem_raw, count, stride_bytes) = match (&layout.fields, field_defs.as_slice()) {
+        (FieldsShape::Arbitrary { offsets, .. }, [single])
+            if offsets.len() == 1 && offsets[FieldIdx::ZERO].bytes() == 0 =>
+        {
+            let Ok(ft) = tcx.try_normalize_erasing_regions(mono, single.ty(tcx, args)) else {
+                return false;
+            };
+            let ty::Array(ae, lc) = *ft.kind() else {
+                return false;
+            };
+            let Some(arr_len) = lc.try_to_target_usize(tcx) else {
+                return false;
+            };
+            let Ok(field_layout) = tcx.layout_of(mono.as_query_input(ft)) else {
+                return false;
+            };
+            let FieldsShape::Array { stride, count } = &field_layout.fields else {
+                return false;
+            };
+            if *count != arr_len {
+                return false;
+            }
+            match layout.backend_repr {
+                BackendRepr::SimdVector { count: vec_count, .. } if vec_count == arr_len => {}
+                BackendRepr::Memory { sized: true }
+                    if adt.repr().packed() && !arr_len.is_power_of_two() => {}
+                _ => return false,
+            }
+            let Ok(norm) = tcx.try_normalize_erasing_regions(mono, ty::Unnormalized::new(ae))
+            else {
+                return false;
+            };
+            (norm, arr_len, stride.bytes())
+        }
+        (FieldsShape::Array { stride, count }, fields) => {
+            let Ok(lanes) = usize::try_from(*count) else {
+                return false;
+            };
+            if lanes == 0 || lanes > 32_768 {
+                return false;
+            }
+            let elem_raw = match fields {
+                [single] => {
+                    let Ok(ft) = tcx.try_normalize_erasing_regions(mono, single.ty(tcx, args))
+                    else {
+                        return false;
+                    };
+                    match *ft.kind() {
+                        ty::Array(ae, lc) if lc.try_to_target_usize(tcx) == Some(*count) => {
+                            let Ok(norm) =
+                                tcx.try_normalize_erasing_regions(mono, ty::Unnormalized::new(ae))
+                            else {
+                                return false;
+                            };
+                            norm
+                        }
+                        _ if lanes == 1 => ft,
+                        _ => return false,
+                    }
+                }
+                fields if fields.len() == lanes => {
+                    let Ok(first) =
+                        tcx.try_normalize_erasing_regions(mono, fields[0].ty(tcx, args))
+                    else {
+                        return false;
+                    };
+                    for f in &fields[1..] {
+                        let Ok(next) = tcx.try_normalize_erasing_regions(mono, f.ty(tcx, args))
+                        else {
+                            return false;
+                        };
+                        if next != first {
+                            return false;
+                        }
+                    }
+                    first
+                }
+                _ => return false,
+            };
+            (elem_raw, *count, stride.bytes())
+        }
+        _ => return false,
+    };
+    let Ok(lanes) = usize::try_from(count) else {
+        return false;
+    };
+    if lanes == 0 || lanes > 32_768 {
+        return false;
+    }
+    let (elem_bytes, elem_align_log2): (u64, u32) = match *elem_raw.kind() {
+        ty::Int(ty::IntTy::I8) | ty::Uint(ty::UintTy::U8) => (1, 0),
+        ty::Int(ty::IntTy::I16) | ty::Uint(ty::UintTy::U16) => (2, 1),
+        ty::Int(ty::IntTy::I32) | ty::Uint(ty::UintTy::U32) => (4, 2),
+        ty::Int(ty::IntTy::I64 | ty::IntTy::Isize)
+        | ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize) => (8, 3),
+        ty::Int(ty::IntTy::I128) | ty::Uint(ty::UintTy::U128) => (16, 4),
+        ty::Float(ty::FloatTy::F32) => (4, 2),
+        ty::Float(ty::FloatTy::F64) => (8, 3),
+        _ => return false,
+    };
+    let Ok(elem_layout) = tcx.layout_of(mono.as_query_input(elem_raw)) else {
+        return false;
+    };
+    if elem_layout.size.bytes() != elem_bytes
+        || elem_layout.align.abi.bytes() != (1u64 << elem_align_log2)
+        || stride_bytes != elem_bytes
+    {
+        return false;
+    }
+    let Some(expected_size) = count.checked_mul(elem_bytes) else {
+        return false;
+    };
+    if layout.size.bytes() != expected_size || expected_size >= (1u64 << 61) {
+        return false;
+    }
+    let align_bytes = layout.align.abi.bytes();
+    if !align_bytes.is_power_of_two() {
+        return false;
+    }
+    let align_log2 = align_bytes.trailing_zeros();
+    align_log2 >= elem_align_log2 && align_log2 <= 29 && expected_size % (1u64 << align_log2) == 0
 }
 
 pub(super) fn is_global_alloc<'tcx>(
@@ -806,6 +972,9 @@ impl<'tcx> TyClassifier<'_, 'tcx> {
                 blk(self.rec, B_STRUCT);
             }
             self.check(inner, fctx, false, next);
+            return;
+        }
+        if is_admitted_packed_simd_ty(self.tcx, t, adt, args) {
             return;
         }
         if !adt.did().is_local() {

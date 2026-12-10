@@ -2407,4 +2407,17 @@ theorem refute_bytes_ref_valid_fmt_formatter :
       .ok () :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Guards `bytes_decode_simd_admitted_guard` and
+`bytes_encode_simd_lane_check`: `decodeValV2` rejects non-admitted SIMD
+descriptors (`size = 12` not divisible by `align = 16`) and `encodeSimdLaneV2`
+rejects signedness-mismatched integer lanes. -/
+theorem refute_bytes_simd_guards :
+    let badSimdTy : MirTy := .simd (.int .i32 false) 3 4
+    let bytes12 : List AllocByte := List.replicate 12 (AllocByte.init 0 none)
+    let signedLane : Val := .scalar ⟨.i32, true, BitVec.ofNat 128 1⟩
+    decodeValV2 .little badSimdTy bytes12 = .error .unsupported ∧
+    encodeSimdLaneV2 .little (.int .i32 false) signedLane =
+      .error .unsupported :=
+  ⟨rfl, rfl⟩
+
 end GuardMutation

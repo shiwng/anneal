@@ -289,6 +289,11 @@ fn ty_at(tys: &TyDefs, t: &Ty, indent: usize) -> String {
         Ty::Slice { elem } => format!("(Trusted.MirAst.MirTy.slice {})", ty_at(tys, elem, indent)),
         Ty::Str => "Trusted.MirAst.MirTy.str".into(),
         Ty::FmtFormatter => "Trusted.MirAst.MirTy.fmtFormatter".into(),
+        Ty::Simd {
+            elem,
+            lanes,
+            align_log2,
+        } => format!("(Trusted.MirAst.MirTy.simd {} {lanes} {align_log2})", elem.lean_expr()),
         Ty::Array { elem, len } => {
             format!("(Trusted.MirAst.MirTy.array {} {len})", ty_at(tys, elem, indent))
         }
@@ -1142,6 +1147,15 @@ fn core_call_op(tys: &TyDefs, op: &CoreCallOp, indent: usize) -> String {
         }
         CoreCallOp::StrAsBytes => "Trusted.MirAst.CoreCallOp.strAsBytes".into(),
         CoreCallOp::FmtWriteStr => "Trusted.MirAst.CoreCallOp.fmtWriteStr".into(),
+        CoreCallOp::SimdSplat { ty } => {
+            format!("(Trusted.MirAst.CoreCallOp.simdSplat {})", ty_at(tys, ty, indent))
+        }
+        CoreCallOp::SimdFromArray { ty } => {
+            format!("(Trusted.MirAst.CoreCallOp.simdFromArray {})", ty_at(tys, ty, indent))
+        }
+        CoreCallOp::SimdToArray { ty } => {
+            format!("(Trusted.MirAst.CoreCallOp.simdToArray {})", ty_at(tys, ty, indent))
+        }
         CoreCallOp::PtrCast { mutability } => format!(
             "(Trusted.MirAst.CoreCallOp.ptrCast Trusted.MirAst.Mutability.{})",
             mutability.lean_name()

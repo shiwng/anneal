@@ -216,7 +216,7 @@ mutual
         unfold recOwnedWalkV2
         exact recOwnedWalkNthV2_allocations_eq hEq isMut hr self vis p i ts
       | _ => rfl
-    | _, _, .bool, _ | _, _, .int _ _, _ | _, _, .nonZero _ _, _ | _, _, .float _, _ | _, _, .unit, _ | _, _, .never, _
+    | _, _, .bool, _ | _, _, .int _ _, _ | _, _, .nonZero _ _, _ | _, _, .float _, _ | _, _, .simd _ _ _, _ | _, _, .unit, _ | _, _, .never, _
     | _, _, .char, _ | _, _, .ordering, _ | _, _, .enum _, _
     | _, _, .rawPtr _ _, _ | _, _, .slice _, _ | _, _, .rangeTo _, _
     | _, _, .rangeFrom _, _ | _, _, .range _, _ | _, _, .unsupported, _
@@ -775,7 +775,7 @@ mutual
     | .recAdt _ _, v => by
       unfold refsValidInMem
       rw [ownedValidInMem_allocations_eq hEq]
-    | .bool, v | .int _ _, v | .nonZero _ _, v | .float _, v | .unit, v | .never, v | .char, v | .str, v
+    | .bool, v | .int _ _, v | .nonZero _ _, v | .float _, v | .simd _ _ _, v | .unit, v | .never, v | .char, v | .str, v
     | .ordering, v | .enum _, v | .rawPtr _ _, v | .slice _, v
     | .rangeTo _, v | .rangeFrom _, v | .range _, v | .recSelf _, v
     | .dynTrait _, v | .dynMetadata _, v | .fmtFormatter, v
@@ -1034,7 +1034,7 @@ mutual
         exact nestedOwnedWalkSpansNthV2_allocations_eq hEq hr inHeap isMut
           self p i ts
       | _ => rfl
-    | _, _, _, .bool, _ | _, _, _, .int _ _, _ | _, _, _, .nonZero _ _, _ | _, _, _, .float _, _ | _, _, _, .unit, _
+    | _, _, _, .bool, _ | _, _, _, .int _ _, _ | _, _, _, .nonZero _ _, _ | _, _, _, .float _, _ | _, _, _, .simd _ _ _, _ | _, _, _, .unit, _
     | _, _, _, .never, _ | _, _, _, .char, _ | _, _, _, .ordering, _
     | _, _, _, .enum _, _ | _, _, _, .rawPtr _ _, _ | _, _, _, .slice _, _
     | _, _, _, .rangeTo _, _ | _, _, _, .rangeFrom _, _ | _, _, _, .range _, _
@@ -2273,7 +2273,7 @@ mutual
       | range _ _ | vec _ _ _ | boxPtr _ _ | adtVal _ _ => rfl
       | optionVal optV => cases optV <;> rfl
     | .ref _ pt, v, _ => by cases pt <;> cases v <;> rfl
-    | .int _ _, v, _ | .nonZero _ _, v, _ | .float _, v, _ | .bool, v, _ | .char, v, _ | .ordering, v, _
+    | .int _ _, v, _ | .nonZero _ _, v, _ | .float _, v, _ | .simd _ _ _, v, _ | .bool, v, _ | .char, v, _ | .ordering, v, _
     | .unit, v, _ | .slice _, v, _ | .str, v, _ | .enum _, v, _ | .rangeTo _, v, _
     | .rangeFrom _, v, _ | .unsupported, v, _ | .never, v, _
     | .range _, v, _ | .vec _, v, _ | .box _, v, _ | .recAdt _ _, v, _

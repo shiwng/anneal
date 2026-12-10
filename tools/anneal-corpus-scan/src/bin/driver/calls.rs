@@ -311,6 +311,27 @@ fn core_call_supported<'tcx>(
         }
         "core::mem::size_of_val" => size_of_val_arg_ok(tcx, tenv, ta(0)?).then_some((SC, false)),
         "core::str::<impl str>::as_bytes" => gargs.is_empty().then_some((SC, false)),
+        "core::intrinsics::simd::simd_splat"
+        | "core::core_simd::vector::Simd::<T, N>::splat"
+        | "core::simd::Simd::<T, N>::splat"
+        | "core::core_simd::vector::Simd::<T, N>::from_array"
+        | "core::simd::Simd::<T, N>::from_array"
+        | "core::core_simd::vector::Simd::<T, N>::to_array"
+        | "core::simd::Simd::<T, N>::to_array" => {
+            let sig = tcx
+                .try_normalize_erasing_regions(tenv, tcx.fn_sig(def).instantiate(tcx, gargs))
+                .ok()?;
+            let sig = tcx.instantiate_bound_regions_with_erased(sig);
+            let [in_ty] = sig.inputs() else {
+                return None;
+            };
+            let simd_ty = if path.ends_with("::to_array") { *in_ty } else { sig.output() };
+            let ty::Adt(adt, a) = *simd_ty.kind() else {
+                return None;
+            };
+            classify::is_admitted_packed_simd_ty(tcx, simd_ty, adt, a)
+                .then_some((SC, path == "core::intrinsics::simd::simd_splat"))
+        }
         _ if tcx.item_name(def).as_str() == "write_str"
             && tcx.opt_associated_item(def).is_some_and(|item| {
                 item.trait_item_def_id().is_none()

@@ -424,6 +424,7 @@ matching `projectValFieldV2`. -/
   | .ptrWrappingByteAdd _ _
   | .ptrWrappingByteSub _ _
   | .fmtWriteStr
+  | .simdSplat _ | .simdFromArray _ | .simdToArray _
   | .ptrWriteUnaligned _ | .ptrCopyNonoverlapping _ _
   | .ptrCopyFromNonoverlapping _ | .ptrRead _ _ | .ptrWrite _
   | .ptrCopy _ _ | .ptrCopyFrom _ | .ptrSwap _ | .nonNullNewUnchecked _
@@ -460,7 +461,7 @@ matching `projectValFieldV2`. -/
     | .bool | .int _ _ | .unit | .never | .char | .str | .ordering
     | .enum _ | .tuple _ | .ref _ _ | .rawPtr _ _ | .slice _ | .array _ _
     | .vec _ | .box _ | .rangeTo _ | .rangeFrom _ | .range _ | .option _
-    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported =>
+    | .recAdt _ _ | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .unsupported =>
       match evalConstLit c.ty .zeroSized with
       | .ok v => some v
       | .error _ => none

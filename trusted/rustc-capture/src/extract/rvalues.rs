@@ -161,6 +161,11 @@ pub(super) fn operand<'tcx>(
                     ir::validate_constant(&t, &lit)?;
                     return Ok(ir::Operand::Constant { ty: t, lit });
                 }
+                ir::Ty::Simd { .. } => {
+                    let lit = decode_rodata_bytes_lit(tcx, typing_env, const_val, raw_ty, &t)?;
+                    ir::validate_constant(&t, &lit)?;
+                    return Ok(ir::Operand::Constant { ty: t, lit });
+                }
                 ir::Ty::Ref { mutability, .. } | ir::Ty::RawPtr { mutability, .. } => {
                     if *mutability != ir::Mutability::Shared {
                         return Err(format!(

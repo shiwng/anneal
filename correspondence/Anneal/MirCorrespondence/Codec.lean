@@ -219,6 +219,19 @@ mutual
     | dynTrait tid => exact Nat.beq_refl tid
     | dynMetadata tid => exact Nat.beq_refl tid
     | fmtFormatter => rfl
+    | simd e n a =>
+      change (SimdElemTy.beq e e && Nat.beq n n && Nat.beq a a) = true
+      have he : SimdElemTy.beq e e = true := by
+        cases e with
+        | int w s =>
+          change (IntWidth.beq w w && (s == s)) = true
+          rw [IntWidth.beq_refl]
+          cases s <;> rfl
+        | float w =>
+          change FloatWidth.beq w w = true
+          cases w <;> rfl
+      rw [he, Nat.beq_refl, Nat.beq_refl]
+      rfl
     | unsupported => rfl
 
   theorem MirTy.beqList_refl
@@ -385,6 +398,35 @@ mutual
         rw [Nat.eq_of_beq_eq_true h]
       | _ => cases h
     | fmtFormatter => cases b <;> first | rfl | cases h
+    | simd e₁ n₁ a₁ =>
+      cases b with
+      | simd e₂ n₂ a₂ =>
+        change (SimdElemTy.beq e₁ e₂ && Nat.beq n₁ n₂ && Nat.beq a₁ a₂) = true at h
+        cases h_e : SimdElemTy.beq e₁ e₂ <;> rw [h_e] at h
+        · cases h
+        · change (Nat.beq n₁ n₂ && Nat.beq a₁ a₂) = true at h
+          cases h_n : Nat.beq n₁ n₂ <;> rw [h_n] at h
+          · cases h
+          · change Nat.beq a₁ a₂ = true at h
+            have h_e_eq : e₁ = e₂ := by
+              cases e₁ with
+              | int w₁ s₁ =>
+                cases e₂ with
+                | int w₂ s₂ =>
+                  change (IntWidth.beq w₁ w₂ && (s₁ == s₂)) = true at h_e
+                  cases h_w : IntWidth.beq w₁ w₂ <;> rw [h_w] at h_e
+                  · cases h_e
+                  · rw [IntWidth.eq_of_beq h_w]
+                    cases s₁ <;> cases s₂ <;> first | rfl | cases h_e
+                | float _ => cases h_e
+              | float w₁ =>
+                cases e₂ with
+                | float w₂ =>
+                  change FloatWidth.beq w₁ w₂ = true at h_e
+                  cases w₁ <;> cases w₂ <;> first | rfl | cases h_e
+                | int _ _ => cases h_e
+            rw [h_e_eq, Nat.eq_of_beq_eq_true h_n, Nat.eq_of_beq_eq_true h]
+      | _ => cases h
     | unsupported => cases b <;> first | rfl | cases h
 
   theorem MirTy.eq_of_beqList {xs ys : List MirTy}
@@ -861,6 +903,10 @@ mutual
     | fmtFormatter =>
       dsimp only [collectTy]
       exact ⟨subTable_insertTy .fmtFormatter acc,
+        fun _ h_sub => getElem?_lookupTyId_of_subTable h_sub⟩
+    | simd e n a =>
+      dsimp only [collectTy]
+      exact ⟨subTable_insertTy (.simd e n a) acc,
         fun _ h_sub => getElem?_lookupTyId_of_subTable h_sub⟩
 
   theorem collectTyList_spec (acc : List MirTy) (tys : List MirTy) :
@@ -1533,6 +1579,9 @@ mutual
     | fmtFormatter =>
       dsimp only [collectTy]
       exact typesAreCanonical_insertTy .fmtFormatter acc h
+    | simd e n a =>
+      dsimp only [collectTy]
+      exact typesAreCanonical_insertTy (.simd e n a) acc h
 
   theorem collectTyList_canonical (acc : List MirTy) (tys : List MirTy)
       (h : typesAreCanonical acc = true) :

@@ -37,9 +37,10 @@ pub use terminators::{
 };
 pub use types::{
     AdtEnumTy, AdtTagEncoding, ConstLit, EnumTagRepr, EnumTy, FloatWidth, IntTy, IntWidth,
-    KeyedEnum, Mutability, OptionHandleNicheKind, RodataByte, StructTy, TbFreezeSpan,
-    TbLocalFacts, Ty, check_enum_instance_ids, check_niche_option_handle_layout,
-    check_synthetic_struct_ids, check_vec_layout, synthetic_struct_id, validate_constant,
+    KeyedEnum, MAX_SIMD_LANES, Mutability, OptionHandleNicheKind, RodataByte, SimdElemTy,
+    StructTy, TbFreezeSpan, TbLocalFacts, Ty, check_enum_instance_ids,
+    check_niche_option_handle_layout, check_synthetic_struct_ids, check_vec_layout, simd_admitted,
+    synthetic_struct_id, validate_constant,
 };
 #[cfg(test)]
 pub use types::check_use_retag;

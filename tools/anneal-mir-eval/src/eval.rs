@@ -3863,6 +3863,7 @@ fn copy_repr_of_ty_v2(ty: &Ty) -> CopyReprV2 {
         Ty::OverflowPair(_)
         | Ty::NonZero(_)
         | Ty::Float { .. }
+        | Ty::Simd { .. }
         | Ty::Struct(_)
         | Ty::Vec { .. }
         | Ty::Box { .. }
@@ -4022,6 +4023,7 @@ fn overlap_abi_repr_v2(ty: &Ty) -> OverlapAbiReprV2 {
         Ty::Struct(_)
         | Ty::NonZero(_)
         | Ty::Float { .. }
+        | Ty::Simd { .. }
         | Ty::Vec { .. }
         | Ty::Box { .. }
         | Ty::RecAdt { .. }

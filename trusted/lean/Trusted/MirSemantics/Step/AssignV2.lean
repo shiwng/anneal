@@ -691,8 +691,8 @@ mutual
         if Nat.beq lay.size 0 then .zst lay.alignLog2 else .memoryCopy
       | none => .memoryCopy
     | .option _ | .vec _ | .recAdt _ _ | .recSelf _ | .slice _
-    | .str | .fmtFormatter | .dynTrait _ | .rangeTo _ | .rangeFrom _ | .range _
-    | .unsupported => .memoryCopy
+    | .str | .fmtFormatter | .simd _ _ _ | .dynTrait _ | .rangeTo _ | .rangeFrom _
+    | .range _ | .unsupported => .memoryCopy
 
   noncomputable def copyReprOfTupleFieldsV2 :
       List MirTy → Nat × TupleCopyPayloadV2

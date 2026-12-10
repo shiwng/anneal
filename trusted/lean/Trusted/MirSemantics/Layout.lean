@@ -192,6 +192,14 @@ noncomputable abbrev layoutOfPtrOrRangeV2 : MirTy → Option LayoutData
   -- the capture adapter checks both against `tcx.layout_of` for every float
   -- type it admits.
   | .float w => some (intLayout w.bitsWidth)
+  -- Packed fixed-width `#[repr(simd)]` vectors have `lanes * elem.byteSize`
+  -- contiguous bytes with zero trailing padding and alignment `2^alignLog2`,
+  -- cross-checked against `tcx.layout_of` at capture time.
+  | .simd elem lanes alignLog2 =>
+    if simdAdmitted elem lanes alignLog2 then
+      some ⟨lanes * elem.byteSize, alignLog2⟩
+    else
+      none
   | _ => none
 
 /-- Exclusive upper bound on the size of a Profile v2 struct layout on 64-bit

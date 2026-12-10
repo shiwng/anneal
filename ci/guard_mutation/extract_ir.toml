@@ -493,3 +493,40 @@ description = "ir::Ty::is_supported_v2_local admits Ty::FmtFormatter strictly be
 anchor = "                Self::FmtFormatter if *mutability == Mutability::Mut => true,"
 replacement = "                Self::FmtFormatter => true,"
 unit_test_name = "ir::tests::types_layout::fmt_formatter_ty_predicates_layout_and_fail_closed_matrix"
+
+[[guards]]
+guard_id = "extract_ir_simd_admitted_size_divides_align"
+target_file = "trusted/rustc-capture/src/ir/types.rs"
+mode = "unit"
+description = "ir::simd_admitted rejects SIMD descriptors with trailing padding (size % align != 0)"
+anchor = """
+    let align_bytes = 1usize << align_log2;
+    size % align_bytes == 0"""
+replacement = """
+    let align_bytes = 1usize << align_log2;
+    let _ = (size, align_bytes);
+    true"""
+unit_test_name = "ir::tests::types_layout::simd_ty_predicates_layout_and_fail_closed_matrix"
+
+[[guards]]
+guard_id = "extract_ir_simd_splat_lane_match"
+target_file = "trusted/rustc-capture/src/ir/body.rs"
+mode = "unit"
+description = "CoreCallOp::SimdSplat requires operand type to equal elem.to_ty()"
+anchor = """
+                        (CoreCallOp::SimdSplat { ty }, [arg_ty])
+                            if matches!(
+                                ty,
+                                Ty::Simd { elem, lanes, align_log2 }
+                                    if super::simd_admitted(*elem, *lanes, *align_log2)
+                                        && *arg_ty == elem.to_ty()
+                            ) && dst_ty == *ty => {}"""
+replacement = """
+                        (CoreCallOp::SimdSplat { ty }, [arg_ty])
+                            if matches!(
+                                ty,
+                                Ty::Simd { elem, lanes, align_log2 }
+                                    if super::simd_admitted(*elem, *lanes, *align_log2)
+                                        && { let _ = arg_ty; true }
+                            ) && dst_ty == *ty => {}"""
+unit_test_name = "ir::tests::core_calls::simd_core_call_ops_validate_signatures"

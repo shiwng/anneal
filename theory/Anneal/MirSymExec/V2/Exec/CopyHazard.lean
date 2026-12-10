@@ -133,7 +133,7 @@ and index locals differ from `dstLid`. -/
                                 | .rawPtr _ _ | .slice _ | .array _ _ | .vec _
                                 | .box _ | .rangeTo _ | .rangeFrom _ | .range _
                                 | .option _ | .struct_ _ _ | .recAdt _ _
-                                | .recSelf _ | .nonZero _ _ | .float _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported =>
+                                | .recSelf _ | .nonZero _ _ | .float _ | .simd _ _ _ | .dynTrait _ | .dynMetadata _ | .fmtFormatter | .adtEnum _ _ | .unsupported =>
                                   false
                           | .deref => false
                           | .field _ _ => false

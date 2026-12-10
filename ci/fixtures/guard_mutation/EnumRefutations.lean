@@ -837,4 +837,19 @@ theorem refute_enum_fmt_formatter_guards :
     isSupportedV2LocalTy (.ref .shared .fmtFormatter) = false :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Guards `enum_simd_admitted_lanes_pos`, `enum_simd_admitted_lanes_max`,
+`enum_simd_admitted_size_mod_align`, and `enum_simd_check_val_len`:
+`simdAdmitted` rejects zero lanes, `> 32768` lanes, and non-packed trailing
+padding (`12 % 16 ≠ 0`), and `checkValV2` rejects lane-count mismatches. -/
+theorem refute_enum_simd_guards :
+    let u32Val : Val := .scalar ⟨.i32, false, BitVec.ofNat 128 1⟩
+    simdAdmitted (.int .i32 false) 0 2 = false ∧
+    simdAdmitted (.int .i8 false) 32769 0 = false ∧
+    simdAdmitted (.int .i32 false) 3 4 = false ∧
+    checkValV2 (.array [u32Val, u32Val, u32Val])
+      (.simd (.int .i32 false) 4 4) = false ∧
+    simdAdmitted (.float .f32) 4 4 = true ∧
+    simdAdmitted (.int .i32 false) 3 2 = true :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 end GuardMutation

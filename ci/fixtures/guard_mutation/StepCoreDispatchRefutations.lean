@@ -628,4 +628,23 @@ theorem refute_step_v2_manually_drop_guards :
       .error .undefined :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Guards `step_v2_core_call_simd_splat_arg_ty`,
+`step_v2_core_call_simd_from_array_len`, and
+`step_v2_core_call_simd_to_array_dst`: each portable SIMD `CoreCallOp` fails
+closed with `.error .unsupported` on lane type, array length, or destination
+type mismatches. -/
+theorem refute_step_v2_simd_core_call_guards :
+    let u32Ty : MirTy := .int .i32 false
+    let i32Ty : MirTy := .int .i32 true
+    let simdTy : MirTy := .simd (.int .i32 false) 4 4
+    let v7 : Val := .scalar ⟨.i32, false, BitVec.ofNat 128 7⟩
+    let v4 : Val := .array [v7, v7, v7, v7]
+    execCoreCallOp MemoryState.empty (.simdSplat simdTy)
+      [(i32Ty, v7)] simdTy = .error .unsupported ∧
+    execCoreCallOp MemoryState.empty (.simdFromArray simdTy)
+      [(.array u32Ty 3, v4)] simdTy = .error .unsupported ∧
+    execCoreCallOp MemoryState.empty (.simdToArray simdTy)
+      [(simdTy, v4)] (.array u32Ty 3) = .error .unsupported :=
+  ⟨rfl, rfl, rfl⟩
+
 end GuardMutation

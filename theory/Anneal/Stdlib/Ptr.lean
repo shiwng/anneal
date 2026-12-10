@@ -534,7 +534,7 @@ mutual
     | .array elem _, h => tyHasDynV2_false_of_isSupportedV2DataTy elem h
     | .struct_ _ fs, h => tyListHasDynV2_false_of_isSupportedV2DataTyList fs h
     | .adtEnum _ vs, h => tyListHasDynV2_false_of_isSupportedV2DataTyList vs h
-    | .bool, _ | .int _ _, _ | .nonZero _ _, _ | .float _, _ | .char, _
+    | .bool, _ | .int _ _, _ | .nonZero _ _, _ | .float _, _ | .simd _ _ _, _ | .char, _
     | .ordering, _ | .unit, _ | .never, _ | .enum _, _ => rfl
     | .tuple fs, h => by
       change (!isOverflowPairTy (.tuple fs) && isOverflowPairTy (.tuple fs)) = true at h

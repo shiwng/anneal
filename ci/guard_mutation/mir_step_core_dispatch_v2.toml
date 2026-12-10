@@ -238,14 +238,16 @@ description = "execCoreCallWithMemOutcome routes CoreCallOp.partialEqNe to execC
 anchor = '''
   | .usizeUncheckedSub | .intToLeBytes _ _ | .intFromLeBytes _ _ | .memSizeOf _
   | .arrayEq _ _
-  | .partialEqNe _ =>
+  | .partialEqNe _
+  | .simdSplat _ | .simdFromArray _ | .simdToArray _ =>
     match execCoreCallOp m op args dstTy with
     | .ok v => .ok v m
     | .error k => .fault k
   | .sliceIndexRange _ _'''
 replacement = '''
   | .usizeUncheckedSub | .intToLeBytes _ _ | .intFromLeBytes _ _ | .memSizeOf _
-  | .arrayEq _ _ =>
+  | .arrayEq _ _
+  | .simdSplat _ | .simdFromArray _ | .simdToArray _ =>
     match execCoreCallOp m op args dstTy with
     | .ok v => .ok v m
     | .error k => .fault k
@@ -942,5 +944,69 @@ replacement = """
         .ok (.ptr p)"""
 fixture_module = "StepCoreDispatchRefutations"
 theorem_name = "refute_step_v2_manually_drop_guards"
+sanity_module = "StepCoreDispatchSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_core_call_simd_splat_arg_ty"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/CoreDispatchV2.lean"
+target_module = "Trusted/MirSemantics/Step/CoreDispatchV2"
+description = "simdSplat requires the scalar operand type to match elem.toMirTy"
+anchor = """
+  | .simdSplat ty, [(argTy, argVal)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq dstTy ty || !MirTy.beq argTy elem.toMirTy ||"""
+replacement = """
+  | .simdSplat ty, [(argTy, argVal)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq dstTy ty || false ||"""
+fixture_module = "StepCoreDispatchRefutations"
+theorem_name = "refute_step_v2_simd_core_call_guards"
+sanity_module = "StepCoreDispatchSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_core_call_simd_from_array_len"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/CoreDispatchV2.lean"
+target_module = "Trusted/MirSemantics/Step/CoreDispatchV2"
+description = "simdFromArray requires the array operand length to match the SIMD lane count"
+anchor = """
+  | .simdFromArray ty, [(.array argElem argLen, .array vs)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq dstTy ty || !MirTy.beq argElem elem.toMirTy ||
+          !Nat.beq argLen lanes || !simdAdmitted elem lanes alignLog2 ||"""
+replacement = """
+  | .simdFromArray ty, [(.array argElem argLen, .array vs)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq dstTy ty || !MirTy.beq argElem elem.toMirTy ||
+          false || !simdAdmitted elem lanes alignLog2 ||"""
+fixture_module = "StepCoreDispatchRefutations"
+theorem_name = "refute_step_v2_simd_core_call_guards"
+sanity_module = "StepCoreDispatchSanity"
+needs_wf_helper = false
+
+[[guards]]
+guard_id = "step_v2_core_call_simd_to_array_dst"
+target_file = "trusted/lean/Trusted/MirSemantics/Step/CoreDispatchV2.lean"
+target_module = "Trusted/MirSemantics/Step/CoreDispatchV2"
+description = "simdToArray requires destination type to equal [elem.toMirTy; lanes]"
+anchor = """
+  | .simdToArray ty, [(.simd argElem argLanes argAlign, .array vs)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq (.simd argElem argLanes argAlign) ty ||
+          !MirTy.beq dstTy (.array elem.toMirTy lanes) ||"""
+replacement = """
+  | .simdToArray ty, [(.simd argElem argLanes argAlign, .array vs)] =>
+    match ty with
+    | .simd elem lanes alignLog2 =>
+      if !MirTy.beq (.simd argElem argLanes argAlign) ty ||
+          false ||"""
+fixture_module = "StepCoreDispatchRefutations"
+theorem_name = "refute_step_v2_simd_core_call_guards"
 sanity_module = "StepCoreDispatchSanity"
 needs_wf_helper = false

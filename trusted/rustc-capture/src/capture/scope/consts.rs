@@ -104,6 +104,20 @@ pub(in crate::capture) fn const_ty_is_pure_value<'tcx>(
             }
             extract::ty(tcx, ty).map(|_| ())
         }
+        ty::Adt(adt, _)
+            if adt.is_struct()
+                && adt.repr().simd()
+                && !adt.repr().scalable()
+                && (adt.did().is_local() || extract::core_def_path(tcx, adt.did()).is_some()) =>
+        {
+            if let Some(local_def) = adt.did().as_local() {
+                check_non_callable_attrs(tcx, local_def, ExtraAttr::Repr, context)?;
+            }
+            match extract::ty(tcx, ty)? {
+                ir::Ty::Simd { .. } => Ok(()),
+                _ => Err(format!("{context}: unsupported SIMD constant type {ty:?}")),
+            }
+        }
         ty::Adt(adt, args)
             if adt.is_struct()
                 && ((adt.did().is_local() && args.is_empty())

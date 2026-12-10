@@ -139,6 +139,37 @@ noncomputable def beq : FloatWidth → FloatWidth → Bool
 
 end FloatWidth
 
+/-- Element scalar type of a fixed-width packed SIMD vector (`MirTy.simd`).
+
+Admits primitive fixed-size integers (`IntWidth` + signedness) and binary
+floating-point types (`f32`/`f64`), matching `#[repr(simd)]` lane scalars
+whose values have natural alignment and no invalid bit patterns
+(`compiler/rustc_ty_utils/src/layout.rs`, `rust-lang/rust`
+`f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1`). Pointer, `bool`, `char`, `f16`,
+and `f128` lanes have no constructor. -/
+inductive SimdElemTy where
+  | int (width : IntWidth) (signed : Bool)
+  | float (width : FloatWidth)
+
+namespace SimdElemTy
+
+/-- Size of a single SIMD lane in bytes on 64-bit targets. -/
+noncomputable def byteSize : SimdElemTy → Nat
+  | .int w _ => w.byteSize
+  | .float w => w.bitsWidth.byteSize
+
+/-- Base-2 logarithm of the lane's natural ABI alignment in bytes. -/
+noncomputable def alignLog2 : SimdElemTy → Nat
+  | .int .i8 _ => 0
+  | .int .i16 _ => 1
+  | .int .i32 _ => 2
+  | .int .i64 _ | .int .isize _ => 3
+  | .int .i128 _ => 4
+  | .float .f32 => 2
+  | .float .f64 => 3
+
+end SimdElemTy
+
 /-- Reference and raw-pointer mutability (`rustc_ast_ir::Mutability` in
 `compiler/rustc_ast_ir/src/lib.rs`, `rust-lang/rust`
 `8144389c895da997dbdecaa635e41d6a50be6ffd`):
@@ -516,6 +547,14 @@ Constructor correspondence:
   struct admitted strictly behind `&mut` (`MirTy.ref .mut .fmtFormatter`, an
   8-byte thin pointer). Owned `Formatter`, `&Formatter`, raw pointers to
   `Formatter`, and fields/arrays/slices/options of `Formatter` fail closed.
+- `.simd elem lanes alignLog2` corresponds to a fixed-width packed
+  `#[repr(simd)]` vector type without trailing padding
+  (`size = lanes * elem.byteSize`, `align = 2^alignLog2`,
+  `elem.alignLog2 ≤ alignLog2 ≤ 29`), such as `core::arch::x86_64::__m128`
+  through `__m512bh` and `core::simd::Simd<T, N>` (Profile v2;
+  `compiler/rustc_ty_utils/src/layout.rs`, `rust-lang/rust`
+  `f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1`). Scalable vectors and
+  non-packed SIMD structs with trailing padding remain refused.
 - `.unsupported` represents all other `TyKind` variants (`f16`, `f128`,
   other `Adt`, `Foreign`, `Pat`, `FnDef`, `FnPtr`, unmodeled `Dynamic`,
   `Closure`, `CoroutineClosure`, `Coroutine`, etc.), causing
@@ -549,6 +588,7 @@ inductive MirTy where
   | dynTrait (traitId : Nat)
   | dynMetadata (traitId : Nat)
   | fmtFormatter
+  | simd (elem : SimdElemTy) (lanes : Nat) (alignLog2 : Nat)
   | unsupported
 
 /-- Return `true` when `ty` is an unsized dynamically-sized MIR type
@@ -567,6 +607,17 @@ noncomputable def IntWidth.beq : IntWidth → IntWidth → Bool
   | .i64, .i64 => true
   | .i128, .i128 => true
   | .isize, .isize => true
+  | _, _ => false
+
+/-- Embed a `SimdElemTy` lane descriptor as its corresponding scalar `MirTy`. -/
+noncomputable def SimdElemTy.toMirTy : SimdElemTy → MirTy
+  | .int w s => .int w s
+  | .float w => .float w
+
+/-- Explicit structural equality on `SimdElemTy`. -/
+noncomputable def SimdElemTy.beq : SimdElemTy → SimdElemTy → Bool
+  | .int w₁ s₁, .int w₂ s₂ => IntWidth.beq w₁ w₂ && (s₁ == s₂)
+  | .float w₁, .float w₂ => FloatWidth.beq w₁ w₂
   | _, _ => false
 
 /-- Explicit structural equality on `Mutability`. -/
@@ -655,6 +706,8 @@ mutual
     | .dynTrait a, .dynTrait b => Nat.beq a b
     | .dynMetadata a, .dynMetadata b => Nat.beq a b
     | .fmtFormatter, .fmtFormatter => true
+    | .simd e₁ n₁ a₁, .simd e₂ n₂ a₂ =>
+      SimdElemTy.beq e₁ e₂ && Nat.beq n₁ n₂ && Nat.beq a₁ a₂
     | .unsupported, .unsupported => true
     | _, _ => false
 

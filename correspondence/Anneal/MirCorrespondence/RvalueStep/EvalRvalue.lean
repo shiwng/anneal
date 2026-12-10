@@ -1038,7 +1038,8 @@ theorem evalRvalueIntoPlace_ref_eq (rp : RefProg) (c : Choice)
                   | rawPtr _ _ | slice _ | vec _ | box _ | str | array _ _ | rangeTo _
                   | rangeFrom _ | range _ | option _ | unsupported
                   | struct_ _ _ | recAdt _ _ | recSelf _ | adtEnum _ _
-                  | nonZero _ _ | float _ | dynTrait _ | dynMetadata _ | fmtFormatter =>
+                  | nonZero _ _ | float _ | dynTrait _ | dynMetadata _
+                  | fmtFormatter | simd _ _ _ =>
                     rw [eStateM_bind_err (h_dl_non_enum _ rfl h_src_res)]
                     exact ⟨_, _, rfl, rfl⟩
                   | ordering =>

@@ -500,15 +500,39 @@ noncomputable def isIntLikeTy : MirTy → Bool
 /- Profile v2 static local and pointee type admission and runtime value checks.
 -/
 
+/-- Return `true` when `MirTy.simd elem lanes alignLog2` has a valid packed
+fixed-width SIMD layout with zero trailing padding: `1 ≤ lanes ≤ 32768`
+(`rustc` `MAX_SIMD_LANES`), byte size below `2^61`
+(`TargetDataLayout::obj_size_bound`), alignment at least the lane's natural
+alignment and at most `2^29` (`rustc_abi::Align::MAX`), and byte size a
+multiple of alignment. -/
+noncomputable def simdAdmitted (elem : SimdElemTy)
+    (lanes alignLog2 : Nat) : Bool :=
+  let size := lanes * elem.byteSize
+  Nat.blt 0 lanes &&
+    Nat.ble lanes 32768 &&
+    Nat.blt size (Nat.pow 2 61) &&
+    Nat.ble elem.alignLog2 alignLog2 &&
+    Nat.ble alignLog2 29 &&
+    Nat.beq (Nat.mod size (Nat.pow 2 alignLog2)) 0
+
+/-- Validate a single SIMD lane value `v` against `elem : SimdElemTy`. -/
+noncomputable def checkSimdLaneVal : SimdElemTy → Val → Bool
+  | .int w s, .scalar sv => checkVal (.scalar sv) (.int w s)
+  | .float w, .scalar sv => checkVal (.scalar sv) (.int w.bitsWidth false)
+  | _, _ => false
+
 mutual
   /-- Return `true` when `ty` is a fixed-size data type (without nested
   references or raw pointers) whose memory layout and byte representation are
   modeled in Profile v2: Profile v1 scalar types other than overflow pairs,
-  admitted fieldless enums, fixed-size arrays, structs, and payload enums whose
-  fields/variants are all data types. (A struct or payload enum must also have a
-  valid layout, `layoutOfTyV2`, before any memory access at its type.) -/
+  admitted fieldless enums, admitted packed SIMD vectors, fixed-size arrays,
+  structs, and payload enums whose fields/variants are all data types. (A
+  struct or payload enum must also have a valid layout, `layoutOfTyV2`, before
+  any memory access at its type.) -/
   noncomputable def isSupportedV2DataTy : MirTy → Bool
     | .nonZero _ _ | .float _ => true
+    | .simd elem lanes alignLog2 => simdAdmitted elem lanes alignLog2
     | .array elem _ => isSupportedV2DataTy elem
     | .struct_ _ fs => isSupportedV2DataTyList fs
     | .adtEnum _ vs => isSupportedV2DataTyList vs
@@ -609,6 +633,7 @@ layout comes from `rustc` (`Trusted.MirAst.StructLayout`), and
 noncomputable def isSizedNoRefV2Ty : MirTy → Bool
   | .bool | .int _ _ | .nonZero _ _ | .float _ | .char | .ordering | .unit
   | .never => true
+  | .simd elem lanes alignLog2 => simdAdmitted elem lanes alignLog2
   | .enum ety => enumAdmitted ety
   | .option inner => isSizedNoRefV2Ty inner && isOptionPayloadSupportedV2 inner
   | .tuple _ | .array _ _ | .vec _ | .box _ | .ref _ _ | .rawPtr _ _ | .slice _
@@ -642,6 +667,7 @@ mutual
   noncomputable def isInhabitedV2Ty : MirTy → Bool
     | .bool | .int _ _ | .nonZero _ _ | .float _ | .char | .ordering | .unit
     | .dynMetadata _ => true
+    | .simd elem lanes alignLog2 => simdAdmitted elem lanes alignLog2
     | .never | .slice _ | .str | .fmtFormatter | .dynTrait _ | .unsupported => false
     | .enum ety => enumAdmitted ety
     | .array elem n => Nat.beq n 0 || isInhabitedV2Ty elem
@@ -930,6 +956,7 @@ mutual
   noncomputable def isSupportedV2LocalTy : MirTy → Bool
     | .bool | .int _ _ | .nonZero _ _ | .float _ | .char | .ordering | .unit
     | .never => true
+    | .simd elem lanes alignLog2 => simdAdmitted elem lanes alignLog2
     | .enum ety => enumAdmitted ety
     | .array elem _ =>
       isSupportedV2DataTy elem || isOwnedDataTyV2 elem ||
@@ -1071,9 +1098,9 @@ mutual
     | .adtEnum _ vs => recTyWfListV2 scope vs
     | .ref _ p | .rawPtr _ p | .slice p | .array p _ | .vec p | .box p
     | .rangeTo p | .rangeFrom p | .range p | .option p => recTyWfV2 scope p
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char
-    | .str | .fmtFormatter | .ordering | .enum _ | .dynTrait _ | .dynMetadata _
-    | .unsupported => true
+    | .bool | .int _ _ | .nonZero _ _ | .float _ | .simd _ _ _ | .unit | .never
+    | .char | .str | .fmtFormatter | .ordering | .enum _ | .dynTrait _
+    | .dynMetadata _ | .unsupported => true
 
   noncomputable def recTyWfListV2 (scope : Option Nat) : List MirTy → Bool
     | [] => true
@@ -1200,9 +1227,10 @@ mutual
     | .ref _ p, st | .rawPtr _ p, st | .slice p, st | .array p _, st
     | .vec p, st | .box p, st | .rangeTo p, st | .rangeFrom p, st
     | .range p, st | .option p, st => recAdmitWalkV2 scope p st
-    | .bool, st | .int _ _, st | .nonZero _ _, st | .float _, st | .unit, st
-    | .never, st | .char, st | .str, st | .fmtFormatter, st | .ordering, st | .enum _, st
-    | .dynTrait _, st | .dynMetadata _, st | .unsupported, st => some st
+    | .bool, st | .int _ _, st | .nonZero _ _, st | .float _, st
+    | .simd _ _ _, st | .unit, st | .never, st | .char, st | .str, st
+    | .fmtFormatter, st | .ordering, st | .enum _, st | .dynTrait _, st
+    | .dynMetadata _, st | .unsupported, st => some st
 
   noncomputable def recAdmitWalkListV2 (scope : Option Nat) :
       List MirTy → NatTrieV2 MirTy × NatTrieV2 Unit →
@@ -1299,6 +1327,9 @@ mutual
     | .rangeFrom _, .rangeFrom (.int .isize false) => true
     | .array vs, .array elem len =>
       Nat.beq vs.length len && checkValUniformV2 (fun v => checkValV2 v elem) vs
+    | .array vs, .simd elem lanes alignLog2 =>
+      simdAdmitted elem lanes alignLog2 && Nat.beq vs.length lanes &&
+        checkValUniformV2 (checkSimdLaneVal elem) vs
     | .range _ _, .range (.int .isize false) => true
     | .optionVal none, .option _ => true
     | .optionVal (some v), .option inner => checkValV2 v inner
@@ -1336,8 +1367,9 @@ mutual
     | .ref _ p | .rawPtr _ p | .slice p | .array p _ | .vec p | .box p
     | .rangeTo p | .rangeFrom p | .range p | .option p => tyHasDynV2 p
     | .recAdt _ defn => tyHasDynV2 defn
-    | .bool | .int _ _ | .nonZero _ _ | .float _ | .unit | .never | .char | .str
-    | .fmtFormatter | .ordering | .enum _ | .recSelf _ | .unsupported => false
+    | .bool | .int _ _ | .nonZero _ _ | .float _ | .simd _ _ _ | .unit | .never
+    | .char | .str | .fmtFormatter | .ordering | .enum _ | .recSelf _
+    | .unsupported => false
 
   /-- Elementwise `tyHasDynV2`. -/
   noncomputable def tyListHasDynV2 : List MirTy → Bool

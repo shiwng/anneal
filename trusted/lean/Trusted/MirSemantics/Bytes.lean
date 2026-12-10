@@ -688,6 +688,41 @@ noncomputable def adtFinishEncodeV2 (endian : TargetEndian)
     | .ok (some w) => if Nat.beq w v then .ok bytes else .error .unsupported
     | _ => .error .unsupported
 
+/-- Encode a single SIMD lane value `v` of type `elem` into `elem.byteSize`
+initialized, provenance-free bytes in `endian` order. -/
+noncomputable def encodeSimdLaneV2 (endian : TargetEndian)
+    (elem : SimdElemTy) (v : Val) : Except FaultKind (List AllocByte) :=
+  match elem, v with
+  | .int w _, .scalar sv =>
+    if checkSimdLaneVal elem (.scalar sv) then
+      .ok ((encodeUInt endian w.byteSize sv.bits.toNat).map
+        (fun b => AllocByte.init b none))
+    else
+      .error .unsupported
+  | .float w, .scalar sv =>
+    if checkSimdLaneVal elem (.scalar sv) then
+      .ok ((encodeUInt endian w.bitsWidth.byteSize sv.bits.toNat).map
+        (fun b => AllocByte.init b none))
+    else
+      .error .unsupported
+  | _, _ => .error .unsupported
+
+/-- Decode a single SIMD lane of type `elem` from `elem.byteSize` bytes in
+`endian` order, returning `.ok none` on any uninitialized byte. -/
+noncomputable def decodeSimdLaneV2 (endian : TargetEndian)
+    (elem : SimdElemTy) (bytes : List AllocByte) :
+    Except FaultKind (Option Val) :=
+  if !Nat.beq bytes.length elem.byteSize then
+    .error .unsupported
+  else
+    match initBytes? bytes with
+    | none => .ok none
+    | some raw =>
+      match evalConstLitV2 elem.toMirTy
+          (.scalar (BitVec.ofNat 128 (decodeUInt endian raw))) with
+      | .ok v => .ok (some v)
+      | .error k => .error k
+
 mutual
   /-- Profile v2 byte encoder: encodes fixed-size arrays `[T; N]`, thin/wide
   pointers (preserving `allocId` provenance on the pointer bytes),
@@ -881,6 +916,11 @@ mutual
       | .float w, .scalar sv =>
         .ok ((encodeUInt endian w.bitsWidth.byteSize sv.bits.toNat).map
           (fun b => AllocByte.init b none))
+      | .simd elem lanes alignLog2, .array vs =>
+        if !simdAdmitted elem lanes alignLog2 || !Nat.beq vs.length lanes then
+          .error .unsupported
+        else
+          encodeValListWith (encodeSimdLaneV2 endian elem) vs
       -- A payload enum encodes its variant's payload struct, then its tag
       -- (`adtFinishEncodeV2`).
       | .adtEnum l vs, .adtVal i p =>
@@ -1173,6 +1213,16 @@ mutual
               (.scalar (BitVec.ofNat 128 (decodeUInt endian raw))) with
           | .ok v => .ok (some v)
           | .error k => .error k
+    | .simd elem lanes alignLog2, bytes =>
+      if !simdAdmitted elem lanes alignLog2 ||
+          !Nat.beq bytes.length (lanes * elem.byteSize) then
+        .error .unsupported
+      else
+        match decodeFixedChunks elem.byteSize (decodeSimdLaneV2 endian elem)
+            lanes bytes with
+        | .error k => .error k
+        | .ok none => .ok none
+        | .ok (some vs) => .ok (some (.array vs))
     | .recAdt _ defn, bytes => decodeValV2 endian defn bytes
     | .recSelf _, _ => .error .unsupported
     -- A payload enum reads its variant from its tag (`adtDecodeVariantV2`),

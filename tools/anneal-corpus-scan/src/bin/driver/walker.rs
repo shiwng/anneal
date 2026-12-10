@@ -89,6 +89,7 @@ pub(super) fn is_const_plain_data<'tcx>(
                 .is_ok_and(|l| !l.is_uninhabited() && !l.is_unsized())
                 && is_const_plain_data(tcx, inner, visiting, depth + 1)
         }
+        ty::Adt(adt, args) if classify::is_admitted_packed_simd_ty(tcx, t, adt, args) => true,
         ty::Adt(adt, args) if adt.did().is_local() && args.is_empty() => {
             if adt.has_dtor(tcx) || visiting.contains(&adt.did()) {
                 return false;
@@ -1244,6 +1245,9 @@ fn transmute_data_ty_ok<'tcx>(
                     && transmute_data_ty_ok(tcx, tenv, b, visiting, next)
                     && tcx.layout_of(mono.as_query_input(t)).is_ok_and(|l| !l.is_uninhabited());
             }
+            if classify::is_admitted_packed_simd_ty(tcx, t, adt, args) {
+                return true;
+            }
             if !adt.did().is_local()
                 || !args.is_empty()
                 || adt.is_union()
@@ -1390,6 +1394,9 @@ pub(super) fn owned_data_info<'tcx>(
                 && adt.variants().is_empty()
                 && cpath.as_deref() == Some("core::convert::Infallible")
             {
+                return (true, false);
+            }
+            if classify::is_admitted_packed_simd_ty(tcx, t, adt, args) {
                 return (true, false);
             }
             if classify::is_core_fmt_error(tcx, t, adt, args) {

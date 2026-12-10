@@ -2492,6 +2492,9 @@ fn reconstruct_ir_ty<'tcx>(tcx: TyCtxt<'tcx>, ty_ir: &ir::Ty) -> Result<ty::Ty<'
         ir::Ty::FmtFormatter => {
             return Err("core::fmt::Formatter is unsupported in family reconstruction".to_owned());
         }
+        ir::Ty::Simd { .. } => {
+            return Err("SIMD vector types are unsupported in family reconstruction".to_owned());
+        }
         ir::Ty::Int(ity) => int_ty_to_rustc(tcx, *ity)?,
         ir::Ty::NonZero(ity) => {
             let did = tcx
@@ -2985,6 +2988,7 @@ fn collect_synthetic_structs_in_ty<'a>(
         | ir::Ty::Int(_)
         | ir::Ty::NonZero(_)
         | ir::Ty::Float { .. }
+        | ir::Ty::Simd { .. }
         | ir::Ty::Str
         | ir::Ty::FmtFormatter
         | ir::Ty::RecSelf { .. }

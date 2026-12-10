@@ -2061,3 +2061,67 @@ fn fmt_formatter_ty_predicates_layout_and_fail_closed_matrix() {
     assert!(validate_constant(&fmt, &ConstLit::ZeroSized).is_err());
     assert!(validate_constant(&mut_fmt, &ConstLit::ZeroSized).is_err());
 }
+
+#[test]
+fn simd_ty_predicates_layout_and_fail_closed_matrix() {
+    let f32_elem = SimdElemTy::Float { width: FloatWidth::F32 };
+    let f64_elem = SimdElemTy::Float { width: FloatWidth::F64 };
+    let i64_elem = SimdElemTy::Int(IntTy { width: IntWidth::I64, signed: true });
+    let u16_elem = SimdElemTy::Int(IntTy { width: IntWidth::I16, signed: false });
+    let u32_elem = SimdElemTy::Int(IntTy { width: IntWidth::I32, signed: false });
+    let u8_elem = SimdElemTy::Int(IntTy { width: IntWidth::I8, signed: false });
+
+    // All 10 `x86_64` `zerocopy --cfg feature="simd"` vector types plus
+    // packed non-power-of-two `Simd<u32, 3>`.
+    let admitted: &[(SimdElemTy, usize, u32, usize)] = &[
+        (f32_elem, 4, 4, 16),
+        (f64_elem, 2, 4, 16),
+        (i64_elem, 2, 4, 16),
+        (f32_elem, 8, 5, 32),
+        (f64_elem, 4, 5, 32),
+        (i64_elem, 4, 5, 32),
+        (f32_elem, 16, 6, 64),
+        (f64_elem, 8, 6, 64),
+        (i64_elem, 8, 6, 64),
+        (u16_elem, 32, 6, 64),
+        (u32_elem, 3, 2, 12),
+    ];
+    for &(elem, lanes, align_log2, expected_size) in admitted {
+        assert!(simd_admitted(elem, lanes, align_log2));
+        let ty = Ty::Simd { elem, lanes, align_log2 };
+        assert!(ty.is_sized());
+        assert!(ty.is_retag_noop());
+        assert!(ty.is_supported_v2_data());
+        assert!(ty.is_sized_no_ref());
+        assert!(ty.is_transmute_data_v2());
+        assert!(ty.is_supported_v2_local());
+        assert!(ty.is_inhabited_v2());
+        assert!(ty.is_profile_v2());
+        assert!(!ty.has_ref_v2());
+        assert!(!ty.has_raw_ptr_v2());
+        assert!(!ty.has_dyn_v2());
+        assert!(!ty.needs_drop_v2());
+        assert_eq!(ty.v2_layout(), Some((expected_size, align_log2)));
+        let valid_bytes = vec![RodataByte::Init { byte: 0 }; expected_size];
+        assert!(validate_constant(&ty, &ConstLit::RodataBytes { bytes: valid_bytes }).is_ok());
+        assert!(validate_constant(&ty, &ConstLit::ZeroSized).is_err());
+    }
+
+    // Single-cause rejections: zero lanes, over-max lanes, trailing padding
+    // (`12 % 16 != 0`), under-alignment, and over-alignment (`> 29`).
+    let refused: &[(&str, SimdElemTy, usize, u32)] = &[
+        ("zero_lanes", u32_elem, 0, 2),
+        ("over_max_lanes", u8_elem, MAX_SIMD_LANES + 1, 0),
+        ("trailing_padding_3x4_align16", u32_elem, 3, 4),
+        ("under_aligned", u32_elem, 4, 1),
+        ("over_aligned", u8_elem, 16, 30),
+    ];
+    for &(label, elem, lanes, align_log2) in refused {
+        assert!(!simd_admitted(elem, lanes, align_log2), "must reject {label}");
+        let ty = Ty::Simd { elem, lanes, align_log2 };
+        assert_eq!(ty.v2_layout(), None, "must lack layout for {label}");
+        assert!(!ty.is_supported_v2_data(), "data must reject {label}");
+        assert!(!ty.is_supported_v2_local(), "local must reject {label}");
+        assert!(!ty.is_transmute_data_v2(), "transmute must reject {label}");
+    }
+}

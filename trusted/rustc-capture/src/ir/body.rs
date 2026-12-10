@@ -2762,6 +2762,35 @@ impl Body {
                                                 && sty.layout().align_log2() == 0
                                     )
                             }) => {}
+                        (CoreCallOp::SimdSplat { ty }, [arg_ty])
+                            if matches!(
+                                ty,
+                                Ty::Simd { elem, lanes, align_log2 }
+                                    if super::simd_admitted(*elem, *lanes, *align_log2)
+                                        && *arg_ty == elem.to_ty()
+                            ) && dst_ty == *ty => {}
+                        (
+                            CoreCallOp::SimdFromArray { ty },
+                            [Ty::Array { elem: arg_elem, len: arg_len }],
+                        ) if matches!(
+                            ty,
+                            Ty::Simd { elem, lanes, align_log2 }
+                                if super::simd_admitted(*elem, *lanes, *align_log2)
+                                    && **arg_elem == elem.to_ty()
+                                    && *arg_len == *lanes
+                        ) && dst_ty == *ty => {}
+                        (CoreCallOp::SimdToArray { ty }, [arg_ty])
+                            if matches!(
+                                ty,
+                                Ty::Simd { elem, lanes, align_log2 }
+                                    if super::simd_admitted(*elem, *lanes, *align_log2)
+                                        && *arg_ty == *ty
+                                        && dst_ty
+                                            == Ty::Array {
+                                                elem: Box::new(elem.to_ty()),
+                                                len: *lanes,
+                                            }
+                            ) => {}
                         (
                             CoreCallOp::PtrCast { mutability },
                             [Ty::RawPtr {
@@ -4048,6 +4077,9 @@ impl Body {
                         | CoreCallOp::DefaultVal { ty }
                         | CoreCallOp::MemSizeOf { ty }
                         | CoreCallOp::MemZeroed { ty }
+                        | CoreCallOp::SimdSplat { ty }
+                        | CoreCallOp::SimdFromArray { ty }
+                        | CoreCallOp::SimdToArray { ty }
                         | CoreCallOp::MemSizeOfVal { pointee: ty }
                         | CoreCallOp::MemAlignOfVal { pointee: ty }
                         | CoreCallOp::BoxNew { pointee: ty }
