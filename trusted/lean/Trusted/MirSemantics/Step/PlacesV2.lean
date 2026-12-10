@@ -517,7 +517,8 @@ noncomputable def stepProjectedTyV2 : MirTy → List ProjectionElem → Option M
     match getElem? fs idx with
     | some t => if MirTy.beq t fTy then stepProjectedTyV2 t rest else none
     | none => none
-  | .struct_ _ fs, .field idx fTy :: rest =>
+  | .struct_ _ fs, .field idx fTy :: rest
+  | .union_ _ fs, .field idx fTy :: rest =>
     match getElem? fs idx with
     | some t => if MirTy.beq t fTy then stepProjectedTyV2 t rest else none
     | none => none

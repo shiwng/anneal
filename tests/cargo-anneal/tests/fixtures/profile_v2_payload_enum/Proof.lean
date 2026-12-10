@@ -569,22 +569,14 @@ private theorem rv_binop {bl : List MirTy} {locals l1 l2 : List LocalSlot}
     evalRvalueV2 bl locals mem dstTy (.binaryOp op lhs rhs) = .ok (res, l2, m2) := by
   have hGen : ∀ op' : BinOp, op' = .eq ∨ op' = .gt ∨ op' = .add →
       evalRvalueV2 bl locals mem dstTy (.binaryOp op' lhs rhs) =
-        (match evalPrimitiveOperandV2 bl locals mem lhs with
-         | .error k => .error k
-         | .ok (lVal, locals1, mem1) =>
-           match evalPrimitiveOperandV2 bl locals1 mem1 rhs with
-           | .error k => .error k
-           | .ok (rVal, locals2, mem2) =>
-             match evalBinOp op' lVal rVal with
-             | .error k => .error k
-             | .ok res => .ok (res, locals2, mem2)) := by
+        evalBinaryOpNonOffsetV2 bl locals mem dstTy op' lhs rhs := by
     intro op' h
     cases h with
     | inl h => subst h; rfl
     | inr h => cases h with
       | inl h => subst h; rfl
       | inr h => subst h; rfl
-  rw [hGen op hOp, h1]; dsimp only; rw [h2]; dsimp only; rw [hE]
+  rw [hGen op hOp]; unfold evalBinaryOpNonOffsetV2; rw [h1]; dsimp only; rw [h2]; dsimp only; rw [hE]
 
 /-- Variant `vi` of the payload enum `.adtEnum l vs` built from `fields`. -/
 private theorem rv_aggAdt {bl : List MirTy} {locals l1 : List LocalSlot}
